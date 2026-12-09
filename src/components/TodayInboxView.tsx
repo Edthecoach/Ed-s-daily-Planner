@@ -10,16 +10,38 @@ import {
   ChevronRight,
   Star,
   Calendar,
+  RefreshCw,
 } from 'lucide-react';
 import { Area, Task } from '../types/planner';
+import {
+  CalendarEvent,
+  CalendarMapping,
+  CalendarSettings,
+} from '../types/calendar';
 import { getOffsetDateString } from '../utils/plannerUtils';
+import {
+  doesEventOccurOnLocalDate,
+  findOverlappingEventIds,
+  getEventLocalStartTimeHHMM,
+  sortEventsForDay,
+} from '../utils/calendarUtils';
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
+import { CalendarEventRow } from './CalendarEventRow';
 
 interface TodayInboxViewProps {
   tasks: Task[];
+  events: CalendarEvent[];
   areas: Area[];
+  calendarSettings: CalendarSettings;
   todayStr: string;
+  isSyncingCalendar: boolean;
+  calendarTokenExpired: boolean;
+  calendarSyncError: string | null;
+  onSyncCalendarNow: () => void;
+  onReconnectCalendar: () => void;
+  onOpenSettings: () => void;
+  onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
   onAddTaskToInbox: (title: string) => Promise<void>;
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
@@ -28,7 +50,7 @@ interface TodayInboxViewProps {
   onNavigateArea: (areaId: string) => void;
 }
 
-type TodayGroupingMode = 'area' | 'timeOfDay';
+type TodayGroupingMode = 'area' | 'timeOfDay' | 'timeline';
 type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'anytime';
 
 function getTimeOfDayBucket(dueTime: string | null): TimeOfDayBucket {
@@ -38,6 +60,13 @@ function getTimeOfDayBucket(dueTime: string | null): TimeOfDayBucket {
   if (hour < 12) return 'morning';
   if (hour < 17) return 'afternoon';
   return 'evening';
+}
+
+function getMinutesFromHHMM(hhmm: string | null): number {
+  if (!hhmm) return 24 * 60 + 1;
+  const [h, m] = hhmm.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 24 * 60 + 1;
+  return h * 60 + m;
 }
 
 function getGreetingForCurrentTime(): string {
@@ -61,8 +90,17 @@ function deduplicateSubtasksWithParentInList(list: Task[]): Task[] {
 
 export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   tasks,
+  events,
   areas,
+  calendarSettings,
   todayStr,
+  isSyncingCalendar,
+  calendarTokenExpired,
+  calendarSyncError,
+  onSyncCalendarNow,
+  onReconnectCalendar,
+  onOpenSettings,
+  onMakeTaskFromEvent,
   onAddTaskToInbox,
   onToggleStatus,
   onSelectTask,
@@ -77,7 +115,18 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
 
   const activeAreas = areas.filter((a) => !a.archived);
   const areasMap = new Map<string, Area>(areas.map((a) => [a.id, a]));
+  const calendarsMap = new Map<string, CalendarMapping>(
+    calendarSettings.calendars.map((c) => [c.calendarId, c])
+  );
   const openTasks = tasks.filter((t) => t.status === 'open');
+
+  // Today's Calendar Events (all-day first, then chronological) + overlap detection
+  const todayEvents = sortEventsForDay(
+    events.filter((ev) => doesEventOccurOnLocalDate(ev, todayStr))
+  );
+  const todayOverlappingEventIds = findOverlappingEventIds(todayEvents);
+  const allDayTodayEvents = todayEvents.filter((ev) => ev.allDay);
+  const timedTodayEvents = todayEvents.filter((ev) => !ev.allDay);
 
   // Top 3 Starred Tasks for Today (resets daily because starredDate must match todayStr)
   const topThreeTasks = openTasks
@@ -182,6 +231,34 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     }))
     .filter((g) => g.items.length > 0);
 
+  // Build Combined Chronological Timeline (timed events + timed tasks merged, then untimed tasks)
+  type TimelineEntry =
+    | { kind: 'event'; sortMinutes: number; event: CalendarEvent }
+    | { kind: 'task'; sortMinutes: number; task: Task };
+
+  const timedTimelineEntries: TimelineEntry[] = [
+    ...timedTodayEvents.map((ev) => ({
+      kind: 'event' as const,
+      sortMinutes: getMinutesFromHHMM(getEventLocalStartTimeHHMM(ev)),
+      event: ev,
+    })),
+    ...dueTodayTasks
+      .filter((t) => Boolean(t.dueTime))
+      .map((t) => ({
+        kind: 'task' as const,
+        sortMinutes: getMinutesFromHHMM(t.dueTime),
+        task: t,
+      })),
+  ].sort((a, b) => {
+    if (a.sortMinutes !== b.sortMinutes) return a.sortMinutes - b.sortMinutes;
+    if (a.kind !== b.kind) return a.kind === 'event' ? -1 : 1;
+    const aTitle = a.kind === 'event' ? a.event.title : a.task.title;
+    const bTitle = b.kind === 'event' ? b.event.title : b.task.title;
+    return aTitle.localeCompare(bTitle);
+  });
+
+  const untimedTodayTasks = dueTodayTasks.filter((t) => !t.dueTime);
+
   const handleInboxSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inboxDraft.trim();
@@ -199,6 +276,13 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     overdueTasks.length === 0 &&
     dueTodayTasks.length === 0 &&
     laterThisWeekTasks.length === 0;
+
+  const lastSyncedLabel = calendarSettings.lastSyncedAt
+    ? `Last synced ${calendarSettings.lastSyncedAt.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      })}`
+    : null;
 
   return (
     <div className="space-y-8 pb-24 lg:pb-12">
@@ -225,7 +309,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </p>
         </div>
 
-        {/* Grouping Mode Toggle: By Area vs By Time of Day */}
+        {/* Grouping Mode Toggle: By Area vs By Time of Day vs Combined Timeline */}
         <div
           role="group"
           aria-label="Group today tasks by"
@@ -253,23 +337,108 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           >
             By Time of Day
           </button>
+          <button
+            type="button"
+            onClick={() => setGroupingMode('timeline')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              groupingMode === 'timeline'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            Timeline
+          </button>
         </div>
       </div>
 
-      {/* Reserved Placeholder at top of Today: Calendar Events */}
+      {/* Live Calendar Events Section at top of Today */}
       <section
         aria-label="Calendar events"
-        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4 py-3.5 flex items-center justify-between gap-3"
+        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
       >
-        <div className="flex items-center gap-2.5">
-          <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            Calendar events
-          </h2>
+        <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calendar className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+            <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Calendar events
+            </h2>
+            {calendarSettings.connected && (
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                ({todayEvents.length})
+                {lastSyncedLabel ? ` · ${lastSyncedLabel}` : ''}
+              </span>
+            )}
+          </div>
+
+          {!calendarSettings.connected ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+            >
+              Connect in Settings
+            </button>
+          ) : calendarTokenExpired ? (
+            <button
+              type="button"
+              onClick={onReconnectCalendar}
+              className="min-h-[32px] px-3 py-1 rounded-lg bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0"
+            >
+              Reconnect
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSyncCalendarNow}
+              disabled={isSyncingCalendar}
+              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+              />
+              {isSyncingCalendar ? 'Syncing...' : 'Sync now'}
+            </button>
+          )}
         </div>
-        <span className="text-xs text-slate-400 dark:text-slate-500">
-          Calendar not connected yet
-        </span>
+
+        {calendarSyncError && (
+          <div className="px-4 py-2.5 bg-amber-50/70 dark:bg-amber-950/30 border-b border-amber-100 dark:border-amber-900/40 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{calendarSyncError}</span>
+          </div>
+        )}
+
+        {!calendarSettings.connected ? (
+          <div className="px-4 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+            Calendar not connected yet. Connect your Google Calendar in Settings to view read-only events alongside your tasks.
+          </div>
+        ) : groupingMode === 'timeline' ? (
+          <div className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+            {todayEvents.length === 0
+              ? 'No calendar events scheduled for today.'
+              : `Showing ${todayEvents.length} ${
+                  todayEvents.length === 1 ? 'event' : 'events'
+                } merged into Today's chronological timeline below.`}
+          </div>
+        ) : todayEvents.length === 0 ? (
+          <div className="px-4 py-3.5 text-xs text-slate-500 dark:text-slate-400">
+            No calendar events scheduled for today.
+          </div>
+        ) : (
+          <div>
+            {todayEvents.map((ev) => (
+              <CalendarEventRow
+                key={ev.id}
+                event={ev}
+                areasMap={areasMap}
+                calendarsMap={calendarsMap}
+                todayStr={todayStr}
+                isOverlapping={todayOverlappingEventIds.has(ev.id)}
+                onMakeTaskFromEvent={onMakeTaskFromEvent}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Pinned Card: Top 3 for Today */}
@@ -393,7 +562,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
             )}
           </section>
 
-          {/* 2. TODAY SECTION (Second in order, with count beside header, grouped by Area or Time of Day) */}
+          {/* 2. TODAY SECTION (Second in order, with count beside header, grouped by Area, Time of Day, or Combined Timeline) */}
           <section aria-labelledby="section-today">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -402,10 +571,14 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                   id="section-today"
                   className="text-lg font-semibold text-slate-900 dark:text-slate-100"
                 >
-                  Today
+                  {groupingMode === 'timeline' ? 'Today Timeline' : 'Today'}
                 </h2>
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums ml-1">
-                  ({dueTodayTasks.length})
+                  (
+                  {groupingMode === 'timeline'
+                    ? dueTodayTasks.length + todayEvents.length
+                    : dueTodayTasks.length}
+                  )
                 </span>
               </div>
               <span className="text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
@@ -413,7 +586,124 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
               </span>
             </div>
 
-            {dueTodayTasks.length === 0 ? (
+            {groupingMode === 'timeline' ? (
+              dueTodayTasks.length === 0 && todayEvents.length === 0 ? (
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-7 text-center">
+                  <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-2 stroke-[1.75]" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    All clear
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    No events or tasks remaining for today.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* All-day events at top of timeline */}
+                  {allDayTodayEvents.length > 0 && (
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          All Day
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {allDayTodayEvents.length}
+                        </span>
+                      </div>
+                      <div>
+                        {allDayTodayEvents.map((ev) => (
+                          <CalendarEventRow
+                            key={`tl-allday-${ev.id}`}
+                            event={ev}
+                            areasMap={areasMap}
+                            calendarsMap={calendarsMap}
+                            todayStr={todayStr}
+                            isOverlapping={false}
+                            onMakeTaskFromEvent={onMakeTaskFromEvent}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Chronological schedule: timed events + timed tasks merged */}
+                  {timedTimelineEntries.length > 0 && (
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          Schedule
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {timedTimelineEntries.length}
+                        </span>
+                      </div>
+                      <div>
+                        {timedTimelineEntries.map((entry) =>
+                          entry.kind === 'event' ? (
+                            <CalendarEventRow
+                              key={`tl-ev-${entry.event.id}`}
+                              event={entry.event}
+                              areasMap={areasMap}
+                              calendarsMap={calendarsMap}
+                              todayStr={todayStr}
+                              isOverlapping={todayOverlappingEventIds.has(
+                                entry.event.id
+                              )}
+                              onMakeTaskFromEvent={onMakeTaskFromEvent}
+                            />
+                          ) : (
+                            <TaskRowItem
+                              key={`tl-task-${entry.task.id}`}
+                              task={entry.task}
+                              allTasks={tasks}
+                              areasMap={areasMap}
+                              todayStr={todayStr}
+                              showAreaLabel={true}
+                              canStarMore={canStarMore}
+                              onToggleStatus={onToggleStatus}
+                              onSelectTask={onSelectTask}
+                              onQuickAssign={onQuickAssign}
+                              onToggleStar={onToggleStar}
+                            />
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Untimed tasks due today under Anytime */}
+                  {untimedTodayTasks.length > 0 && (
+                    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          Anytime
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {untimedTodayTasks.length}
+                        </span>
+                      </div>
+                      <div>
+                        {untimedTodayTasks.map((task) => (
+                          <TaskRowItem
+                            key={`tl-any-${task.id}`}
+                            task={task}
+                            allTasks={tasks}
+                            areasMap={areasMap}
+                            todayStr={todayStr}
+                            showAreaLabel={true}
+                            canStarMore={canStarMore}
+                            onToggleStatus={onToggleStatus}
+                            onSelectTask={onSelectTask}
+                            onQuickAssign={onQuickAssign}
+                            onToggleStar={onToggleStar}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            ) : dueTodayTasks.length === 0 ? (
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-7 text-center">
                 <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-2 stroke-[1.75]" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">

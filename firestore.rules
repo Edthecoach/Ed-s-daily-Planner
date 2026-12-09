@@ -36,6 +36,41 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCalendarSettings(data) {
+      return data.keys().hasAll(['uid', 'connected', 'connectedEmail', 'calendars', 'keywordRules', 'lastSyncedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'connected', 'connectedEmail', 'calendars', 'keywordRules', 'lastSyncedAt', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.connected is bool
+        && (data.connectedEmail == null || (data.connectedEmail is string && data.connectedEmail.size() >= 1 && data.connectedEmail.size() <= 254))
+        && data.calendars is list && data.calendars.size() <= 50 && (data.calendars.size() == 0 || data.calendars[0] is map)
+        && data.keywordRules is list && data.keywordRules.size() <= 50 && (data.keywordRules.size() == 0 || data.keywordRules[0] is map)
+        && (data.lastSyncedAt == null || data.lastSyncedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'googleEventId', 'calendarId', 'title', 'description', 'location', 'start', 'end', 'allDay', 'status', 'htmlLink', 'areaId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'googleEventId', 'calendarId', 'title', 'description', 'location', 'start', 'end', 'allDay', 'status', 'htmlLink', 'areaId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.googleEventId is string && data.googleEventId.size() >= 1 && data.googleEventId.size() <= 512
+        && data.calendarId is string && data.calendarId.size() >= 1 && data.calendarId.size() <= 512
+        && data.title is string && data.title.size() <= 500
+        && data.description is string && data.description.size() <= 5000
+        && data.location is string && data.location.size() <= 500
+        && data.start is string && data.start.size() >= 1 && data.start.size() <= 64
+        && data.end is string && data.end.size() >= 1 && data.end.size() <= 64
+        && data.allDay is bool
+        && data.status is string && data.status.size() <= 20 && data.status in ['confirmed', 'tentative', 'cancelled']
+        && data.htmlLink is string && data.htmlLink.size() <= 1000
+        && (data.areaId == null || (data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidArea(data) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'icon', 'sortOrder', 'type', 'archived', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'icon', 'sortOrder', 'type', 'archived', 'createdAt', 'updatedAt'])
@@ -114,7 +149,70 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['autoCompleteParent', 'seededAreas', 'themeMode', 'updatedAt']);
     }
 
-    // 2. Areas Collection
+    // 2. Calendar Settings Collection
+    match /calendarSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidCalendarSettings(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidCalendarSettings(incoming())
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update connection state, selected calendars, syncTokens, keyword rules, or lastSyncedAt
+          incoming().diff(existing()).affectedKeys().hasOnly(['connected', 'connectedEmail', 'calendars', 'keywordRules', 'lastSyncedAt', 'updatedAt']) ||
+          // Action: Update calendars & sync tokens after sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['calendars', 'lastSyncedAt', 'updatedAt']) ||
+          // Action: Update keyword rules only
+          incoming().diff(existing()).affectedKeys().hasOnly(['keywordRules', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    // 3. Calendar Events Collection (Read-Only Sync Cache per User)
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(eventId)
+        && isValidCalendarEvent(incoming())
+        && incoming().id == eventId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidCalendarEvent(incoming())
+        && isValidId(eventId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().googleEventId == existing().googleEventId
+        && incoming().calendarId == existing().calendarId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync update from Google Calendar
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'location', 'start', 'end', 'allDay', 'status', 'htmlLink', 'areaId', 'updatedAt']) ||
+          // Action: Re-map areaId when calendar mapping or keyword rules change
+          incoming().diff(existing()).affectedKeys().hasOnly(['areaId', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(eventId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. Areas Collection
     match /areas/{areaId} {
       allow get: if isSignedIn() && isValidId(areaId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
@@ -143,7 +241,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(areaId) && existing().ownerId == request.auth.uid;
     }
 
-    // 3. Tasks Collection
+    // 5. Tasks Collection
     match /tasks/{taskId} {
       allow get: if isSignedIn() && isValidId(taskId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;

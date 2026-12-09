@@ -1,0 +1,254 @@
+import React from 'react';
+import { CalendarDays, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Area, Task } from '../types/planner';
+import {
+  CalendarEvent,
+  CalendarMapping,
+  CalendarSettings,
+} from '../types/calendar';
+import {
+  doesEventOccurOnLocalDate,
+  findOverlappingEventIds,
+  sortEventsForDay,
+} from '../utils/calendarUtils';
+import { formatReadableDate, getOffsetDateString } from '../utils/plannerUtils';
+import { CalendarEventRow } from './CalendarEventRow';
+import { TaskRowItem } from './TaskRowItem';
+
+interface UpcomingViewProps {
+  tasks: Task[];
+  events: CalendarEvent[];
+  areas: Area[];
+  calendarSettings: CalendarSettings;
+  todayStr: string;
+  canStarMore: boolean;
+  isSyncingCalendar: boolean;
+  calendarTokenExpired: boolean;
+  calendarSyncError: string | null;
+  onSyncNow: () => void;
+  onReconnectCalendar: () => void;
+  onToggleStatus: (task: Task) => void;
+  onSelectTask: (task: Task) => void;
+  onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
+  onToggleStar: (task: Task) => void;
+  onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
+}
+
+export const UpcomingView: React.FC<UpcomingViewProps> = ({
+  tasks,
+  events,
+  areas,
+  calendarSettings,
+  todayStr,
+  canStarMore,
+  isSyncingCalendar,
+  calendarTokenExpired,
+  calendarSyncError,
+  onSyncNow,
+  onReconnectCalendar,
+  onToggleStatus,
+  onSelectTask,
+  onQuickAssign,
+  onToggleStar,
+  onMakeTaskFromEvent,
+}) => {
+  const areasMap = new Map<string, Area>(areas.map((a) => [a.id, a]));
+  const calendarsMap = new Map<string, CalendarMapping>(
+    calendarSettings.calendars.map((c) => [c.calendarId, c])
+  );
+  const openTasks = tasks.filter((t) => t.status === 'open');
+
+  // Build next 7 days starting from Today (Today + next 6 days)
+  const days = Array.from({ length: 7 }, (_, idx) => {
+    const dateStr = idx === 0 ? todayStr : getOffsetDateString(idx);
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d, 12, 0, 0, 0);
+    const fullDateLabel = dt.toLocaleDateString(undefined, {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+
+    const dayEvents = sortEventsForDay(
+      events.filter((ev) => doesEventOccurOnLocalDate(ev, dateStr))
+    );
+    const overlapIds = findOverlappingEventIds(dayEvents);
+
+    const rawDayTasks = openTasks
+      .filter((t) => t.dueDate === dateStr)
+      .sort(
+        (a, b) =>
+          (a.dueTime || '99:99').localeCompare(b.dueTime || '99:99') ||
+          a.position - b.position
+      );
+    // Deduplicate subtasks if parent is also due the same day
+    const parentIds = new Set(
+      rawDayTasks.filter((t) => t.parentId === null).map((t) => t.id)
+    );
+    const dayTasks = rawDayTasks.filter(
+      (t) => !t.parentId || !parentIds.has(t.parentId)
+    );
+
+    return {
+      dateStr,
+      title:
+        idx === 0
+          ? `Today · ${fullDateLabel}`
+          : idx === 1
+          ? `Tomorrow · ${fullDateLabel}`
+          : formatReadableDate(dateStr, todayStr),
+      dayEvents,
+      overlapIds,
+      dayTasks,
+    };
+  });
+
+  const totalItemsNext7Days = days.reduce(
+    (sum, day) => sum + day.dayEvents.length + day.dayTasks.length,
+    0
+  );
+
+  const lastSyncedLabel = calendarSettings.lastSyncedAt
+    ? `Last synced ${calendarSettings.lastSyncedAt.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      })}`
+    : null;
+
+  return (
+    <div className="space-y-6 pb-24 lg:pb-12 max-w-4xl">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <CalendarDays className="w-6 h-6 text-sky-600 dark:text-sky-400" />
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              Upcoming
+            </h1>
+          </div>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+            Next 7 days · Events and tasks together
+            {lastSyncedLabel ? ` · ${lastSyncedLabel}` : ''}
+          </p>
+        </div>
+
+        {calendarSettings.connected && (
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {calendarTokenExpired ? (
+              <button
+                type="button"
+                onClick={onReconnectCalendar}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0"
+              >
+                Reconnect Google Calendar
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={isSyncingCalendar}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+                />
+                {isSyncingCalendar ? 'Syncing...' : 'Sync now'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {calendarSyncError && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 px-4 py-2.5 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{calendarSyncError}</span>
+        </div>
+      )}
+
+      {totalItemsNext7Days === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
+          <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 stroke-[1.75]" />
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            All clear for the next 7 days
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            No scheduled tasks or synced calendar events in the coming week.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {days.map((day) => {
+            const totalForDay = day.dayEvents.length + day.dayTasks.length;
+            return (
+              <section
+                key={day.dateStr}
+                className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
+              >
+                <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                  <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {day.title}
+                  </h2>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {day.dayEvents.length > 0
+                      ? `${day.dayEvents.length} ${
+                          day.dayEvents.length === 1 ? 'event' : 'events'
+                        }`
+                      : ''}
+                    {day.dayEvents.length > 0 && day.dayTasks.length > 0
+                      ? ' · '
+                      : ''}
+                    {day.dayTasks.length > 0
+                      ? `${day.dayTasks.length} ${
+                          day.dayTasks.length === 1 ? 'task' : 'tasks'
+                        }`
+                      : ''}
+                    {totalForDay === 0 ? 'Clear' : ''}
+                  </span>
+                </div>
+
+                {totalForDay === 0 ? (
+                  <div className="px-4 py-4 text-xs text-slate-400 dark:text-slate-500">
+                    No events or tasks scheduled.
+                  </div>
+                ) : (
+                  <div>
+                    {/* Events first */}
+                    {day.dayEvents.map((ev) => (
+                      <CalendarEventRow
+                        key={ev.id}
+                        event={ev}
+                        areasMap={areasMap}
+                        calendarsMap={calendarsMap}
+                        todayStr={todayStr}
+                        isOverlapping={day.overlapIds.has(ev.id)}
+                        onMakeTaskFromEvent={onMakeTaskFromEvent}
+                      />
+                    ))}
+
+                    {/* Tasks due on this day */}
+                    {day.dayTasks.map((task) => (
+                      <TaskRowItem
+                        key={task.id}
+                        task={task}
+                        allTasks={tasks}
+                        areasMap={areasMap}
+                        todayStr={todayStr}
+                        showAreaLabel={true}
+                        canStarMore={canStarMore}
+                        onToggleStatus={onToggleStatus}
+                        onSelectTask={onSelectTask}
+                        onQuickAssign={onQuickAssign}
+                        onToggleStar={onToggleStar}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

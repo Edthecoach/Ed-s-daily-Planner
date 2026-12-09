@@ -1,14 +1,32 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Plus, CheckCircle2, Calendar } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  Plus,
+  CheckCircle2,
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
 import { Area, AREA_MODULE_DESCRIPTORS, Task } from '../types/planner';
+import { CalendarEvent, CalendarMapping } from '../types/calendar';
 import { formatReadableDate } from '../utils/plannerUtils';
+import {
+  findOverlappingEventIds,
+  getEventLocalStartDate,
+  isEventUpcomingFromDate,
+} from '../utils/calendarUtils';
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
+import { CalendarEventRow } from './CalendarEventRow';
 
 interface AreaViewProps {
   area: Area;
   tasks: Task[];
+  events: CalendarEvent[];
   areasMap: Map<string, Area>;
+  calendarsMap: Map<string, CalendarMapping>;
+  calendarConnected: boolean;
   todayStr: string;
   canStarMore: boolean;
   onAddTaskToArea: (title: string, areaId: string, dueDate: string | null) => Promise<void>;
@@ -16,12 +34,16 @@ interface AreaViewProps {
   onSelectTask: (task: Task) => void;
   onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
   onToggleStar: (task: Task) => void;
+  onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
 }
 
 export const AreaView: React.FC<AreaViewProps> = ({
   area,
   tasks,
+  events,
   areasMap,
+  calendarsMap,
+  calendarConnected,
   todayStr,
   canStarMore,
   onAddTaskToArea,
@@ -29,11 +51,33 @@ export const AreaView: React.FC<AreaViewProps> = ({
   onSelectTask,
   onQuickAssign,
   onToggleStar,
+  onMakeTaskFromEvent,
 }) => {
   const [titleDraft, setTitleDraft] = useState('');
   const [dueDateDraft, setDueDateDraft] = useState<string>('');
   const [showCompleted, setShowCompleted] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
+  const [eventsExpanded, setEventsExpanded] = useState(false);
+
+  // Upcoming calendar events mapped to this area (collapsed by default)
+  const areaUpcomingEvents = events
+    .filter(
+      (ev) => ev.areaId === area.id && isEventUpcomingFromDate(ev, todayStr)
+    )
+    .sort((a, b) => {
+      const aDate = getEventLocalStartDate(a);
+      const bDate = getEventLocalStartDate(b);
+      if (aDate !== bDate) return aDate.localeCompare(bDate);
+      if (a.allDay && !b.allDay) return -1;
+      if (!a.allDay && b.allDay) return 1;
+      const aMs = new Date(a.start).getTime();
+      const bMs = new Date(b.start).getTime();
+      if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+        return aMs - bMs;
+      }
+      return a.title.localeCompare(b.title);
+    });
+  const areaOverlappingEventIds = findOverlappingEventIds(areaUpcomingEvents);
 
   const areaTopTasks = tasks.filter(
     (t) => t.areaId === area.id && t.parentId === null
@@ -153,6 +197,65 @@ export const AreaView: React.FC<AreaViewProps> = ({
           )}
         </button>
       </div>
+
+      {/* Collapsed-by-default Upcoming Calendar Events section above tasks */}
+      {(calendarConnected || areaUpcomingEvents.length > 0) && (
+        <section
+          aria-label={`Upcoming events in ${area.name}`}
+          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setEventsExpanded((prev) => !prev)}
+            aria-expanded={eventsExpanded}
+            className="w-full px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors"
+          >
+            <div className="flex items-center gap-2">
+              {eventsExpanded ? (
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+              )}
+              <Calendar
+                className="w-4 h-4 shrink-0"
+                style={{ color: area.color }}
+              />
+              <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Upcoming events
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                ({areaUpcomingEvents.length})
+              </span>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {eventsExpanded ? 'Hide' : 'Show'}
+            </span>
+          </button>
+
+          {eventsExpanded && (
+            <div className="border-t border-slate-100 dark:border-slate-800">
+              {areaUpcomingEvents.length === 0 ? (
+                <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
+                  No upcoming events mapped to {area.name}. Map a calendar or add a keyword rule in Settings to route events here.
+                </div>
+              ) : (
+                areaUpcomingEvents.map((ev) => (
+                  <CalendarEventRow
+                    key={ev.id}
+                    event={ev}
+                    areasMap={areasMap}
+                    calendarsMap={calendarsMap}
+                    todayStr={todayStr}
+                    showDate={true}
+                    isOverlapping={areaOverlappingEventIds.has(ev.id)}
+                    onMakeTaskFromEvent={onMakeTaskFromEvent}
+                  />
+                ))
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       <form
         onSubmit={handleAddSubmit}

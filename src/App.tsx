@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   CalendarCheck,
+  CalendarDays,
   Settings as SettingsIcon,
   Plus,
   CheckSquare,
@@ -35,6 +36,17 @@ import {
   updateUserSettings,
 } from './services/plannerRepository';
 import {
+  connectGoogleCalendar,
+  disconnectGoogleCalendar,
+  getDefaultCalendarSettings,
+  hasCalendarAccessToken,
+  subscribeToCalendarEvents,
+  subscribeToCalendarSettings,
+  subscribeToCalendarTokenState,
+  syncAllEnabledCalendars,
+  updateCalendarMappingsAndRules,
+} from './services/calendarRepository';
+import {
   Area,
   CreateAreaInput,
   CreateTaskInput,
@@ -44,10 +56,21 @@ import {
   UpdateTaskDetailsInput,
   UserSettings,
 } from './types/planner';
+import {
+  CalendarEvent,
+  CalendarKeywordRule,
+  CalendarMapping,
+  CalendarSettings,
+} from './types/calendar';
 import { getTodayDateString } from './utils/plannerUtils';
+import {
+  getEventLocalStartDate,
+  getEventLocalStartTimeHHMM,
+} from './utils/calendarUtils';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AreaIcon } from './components/AreaIcon';
 import { TodayInboxView } from './components/TodayInboxView';
+import { UpcomingView } from './components/UpcomingView';
 import { AreaView } from './components/AreaView';
 import { TaskDetailSheet } from './components/TaskDetailSheet';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
@@ -56,6 +79,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 
 type ActiveRoute =
   | { type: 'today' }
+  | { type: 'upcoming' }
   | { type: 'area'; areaId: string }
   | { type: 'settings' };
 
@@ -76,6 +100,31 @@ function PlannerShell() {
   const [areas, setAreas] = useState<Area[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isBootstrapping, setIsBootstrapping] = useState(false);
+
+  // Google Calendar (read-only) state
+  const [calendarSettings, setCalendarSettings] = useState<CalendarSettings>(
+    getDefaultCalendarSettings('')
+  );
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEvent[]>([]);
+  const [isSyncingCalendar, setIsSyncingCalendar] = useState(false);
+  const [calendarTokenExpired, setCalendarTokenExpired] = useState(false);
+  const [calendarSyncError, setCalendarSyncError] = useState<string | null>(null);
+  const [hasLoadedCalendarSettings, setHasLoadedCalendarSettings] = useState(false);
+  const [hasLoadedCalendarEvents, setHasLoadedCalendarEvents] = useState(false);
+
+  const calendarSettingsRef = useRef<CalendarSettings>(calendarSettings);
+  const calendarEventsRef = useRef<CalendarEvent[]>(calendarEvents);
+  const isSyncingCalendarRef = useRef(false);
+  const lastAutoSyncMsRef = useRef(0);
+  const hasTriggeredInitialSyncRef = useRef(false);
+
+  useEffect(() => {
+    calendarSettingsRef.current = calendarSettings;
+  }, [calendarSettings]);
+
+  useEffect(() => {
+    calendarEventsRef.current = calendarEvents;
+  }, [calendarEvents]);
 
   const [route, setRoute] = useState<ActiveRoute>({ type: 'today' });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -118,6 +167,13 @@ function PlannerShell() {
     if (!authReady || !uid) {
       setAreas([]);
       setTasks([]);
+      setCalendarSettings(getDefaultCalendarSettings(''));
+      setCalendarEvents([]);
+      setCalendarTokenExpired(false);
+      setCalendarSyncError(null);
+      setHasLoadedCalendarSettings(false);
+      setHasLoadedCalendarEvents(false);
+      hasTriggeredInitialSyncRef.current = false;
       return;
     }
 
@@ -146,13 +202,151 @@ function PlannerShell() {
       if (!cancelled) setTasks(nextTasks);
     });
 
+    const unsubCalSettings = subscribeToCalendarSettings(uid, (nextCalSettings) => {
+      if (!cancelled) {
+        setCalendarSettings(nextCalSettings);
+        setHasLoadedCalendarSettings(true);
+        if (!nextCalSettings.connected) {
+          setCalendarTokenExpired(false);
+          setCalendarSyncError(null);
+        } else if (!hasCalendarAccessToken()) {
+          setCalendarTokenExpired(true);
+        }
+      }
+    });
+
+    const unsubCalEvents = subscribeToCalendarEvents(uid, (nextEvents) => {
+      if (!cancelled) {
+        setCalendarEvents(nextEvents);
+        setHasLoadedCalendarEvents(true);
+      }
+    });
+
+    const unsubTokenState = subscribeToCalendarTokenState(() => {
+      if (!cancelled && calendarSettingsRef.current.connected) {
+        setCalendarTokenExpired(!hasCalendarAccessToken());
+      }
+    });
+
     return () => {
       cancelled = true;
       unsubSettings();
       unsubAreas();
       unsubTasks();
+      unsubCalSettings();
+      unsubCalEvents();
+      unsubTokenState();
     };
   }, [authReady, uid]);
+
+  // Core Calendar Sync Runner
+  const runCalendarSync = useCallback(
+    async (
+      options?: {
+        settingsOverride?: CalendarSettings;
+        force?: boolean;
+      }
+    ) => {
+      if (!uid) return;
+      const activeCalSettings =
+        options?.settingsOverride ?? calendarSettingsRef.current;
+      if (!activeCalSettings.connected) return;
+
+      if (!hasCalendarAccessToken()) {
+        setCalendarTokenExpired(true);
+        return;
+      }
+
+      if (isSyncingCalendarRef.current) return;
+
+      const nowMs = Date.now();
+      if (!options?.force && nowMs - lastAutoSyncMsRef.current < 30_000) {
+        return;
+      }
+
+      isSyncingCalendarRef.current = true;
+      lastAutoSyncMsRef.current = nowMs;
+      setIsSyncingCalendar(true);
+      setCalendarSyncError(null);
+
+      try {
+        const result = await syncAllEnabledCalendars(
+          uid,
+          activeCalSettings,
+          calendarEventsRef.current
+        );
+        if (result.tokenExpired) {
+          setCalendarTokenExpired(true);
+        } else {
+          setCalendarTokenExpired(false);
+        }
+        if (result.error) {
+          setCalendarSyncError(result.error);
+        }
+      } catch (err) {
+        setCalendarSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to sync Google Calendar right now.'
+        );
+      } finally {
+        isSyncingCalendarRef.current = false;
+        setIsSyncingCalendar(false);
+      }
+    },
+    [uid]
+  );
+
+  // 4. Sync on app open, when returning to foreground, and every 10 minutes while open
+  useEffect(() => {
+    if (
+      !uid ||
+      !hasLoadedCalendarSettings ||
+      !hasLoadedCalendarEvents ||
+      !calendarSettings.connected
+    ) {
+      return;
+    }
+
+    // Trigger initial sync on app open
+    if (!hasTriggeredInitialSyncRef.current) {
+      hasTriggeredInitialSyncRef.current = true;
+      if (hasCalendarAccessToken()) {
+        void runCalendarSync({ force: true });
+      } else {
+        setCalendarTokenExpired(true);
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void runCalendarSync();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      void runCalendarSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+
+    const intervalId = window.setInterval(() => {
+      void runCalendarSync({ force: true });
+    }, 10 * 60 * 1000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [
+    uid,
+    hasLoadedCalendarSettings,
+    hasLoadedCalendarEvents,
+    calendarSettings.connected,
+    runCalendarSync,
+  ]);
 
   const activeAreas = useMemo(
     () => areas.filter((a) => !a.archived),
@@ -162,6 +356,14 @@ function PlannerShell() {
   const areasMap = useMemo(
     () => new Map<string, Area>(areas.map((a) => [a.id, a])),
     [areas]
+  );
+
+  const calendarsMap = useMemo(
+    () =>
+      new Map<string, CalendarMapping>(
+        calendarSettings.calendars.map((c) => [c.calendarId, c])
+      ),
+    [calendarSettings.calendars]
   );
 
   const selectedTask = useMemo(
@@ -354,6 +556,97 @@ function PlannerShell() {
     await reorderAreas(orderedAreas);
   };
 
+  const handleConnectGoogleCalendar = async () => {
+    setCalendarSyncError(null);
+    try {
+      const { email, calendars } = await connectGoogleCalendar(user.uid);
+      setCalendarTokenExpired(false);
+      const nextSettings: CalendarSettings = {
+        ...calendarSettingsRef.current,
+        uid: user.uid,
+        connected: true,
+        connectedEmail: email,
+        calendars,
+      };
+      await runCalendarSync({ settingsOverride: nextSettings, force: true });
+    } catch (err) {
+      setCalendarSyncError(
+        err instanceof Error
+          ? err.message
+          : 'Could not connect Google Calendar.'
+      );
+    }
+  };
+
+  const handleDisconnectGoogleCalendar = async () => {
+    setCalendarSyncError(null);
+    try {
+      await disconnectGoogleCalendar(user.uid);
+      setCalendarTokenExpired(false);
+    } catch (err) {
+      setCalendarSyncError(
+        err instanceof Error
+          ? err.message
+          : 'Could not disconnect Google Calendar.'
+      );
+    }
+  };
+
+  const handleSyncCalendarNow = async () => {
+    await runCalendarSync({ force: true });
+  };
+
+  const handleUpdateCalendarConfig = async (
+    nextCalendars: CalendarMapping[],
+    nextKeywordRules: CalendarKeywordRule[]
+  ) => {
+    const prevEnabled = new Set(
+      calendarSettings.calendars
+        .filter((c) => c.enabled)
+        .map((c) => c.calendarId)
+    );
+    const hasNewlyEnabled = nextCalendars.some(
+      (c) => c.enabled && !prevEnabled.has(c.calendarId)
+    );
+
+    await updateCalendarMappingsAndRules(
+      user.uid,
+      calendarSettings,
+      nextCalendars,
+      nextKeywordRules,
+      calendarEvents
+    );
+
+    if (hasNewlyEnabled && hasCalendarAccessToken()) {
+      const nextSettings: CalendarSettings = {
+        ...calendarSettings,
+        calendars: nextCalendars,
+        keywordRules: nextKeywordRules,
+      };
+      await runCalendarSync({ settingsOverride: nextSettings, force: true });
+    }
+  };
+
+  const handleMakeTaskFromEvent = async (event: CalendarEvent) => {
+    const noteLines: string[] = [];
+    if (event.htmlLink) {
+      noteLines.push(`Google Calendar event: ${event.htmlLink}`);
+    }
+    if (event.location) {
+      noteLines.push(`Location: ${event.location}`);
+    }
+
+    await createTask(user.uid, {
+      title: event.title || 'Calendar event',
+      notes: noteLines.join('\n'),
+      areaId: event.areaId,
+      parentId: null,
+      dueDate: getEventLocalStartDate(event),
+      dueTime: getEventLocalStartTimeHHMM(event),
+      position: Date.now(),
+    });
+  };
+
   const currentArea =
     route.type === 'area' ? areasMap.get(route.areaId) || null : null;
 
@@ -404,6 +697,21 @@ function PlannerShell() {
                   {todayAndInboxCount}
                 </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRoute({ type: 'upcoming' })}
+              className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between text-sm font-medium transition-colors ${
+                route.type === 'upcoming'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <CalendarDays className="w-4 h-4 shrink-0" />
+                <span className="truncate">Upcoming</span>
+              </span>
             </button>
           </div>
 
@@ -505,8 +813,17 @@ function PlannerShell() {
           {route.type === 'today' && (
             <TodayInboxView
               tasks={tasks}
+              events={calendarEvents}
               areas={areas}
+              calendarSettings={calendarSettings}
               todayStr={todayStr}
+              isSyncingCalendar={isSyncingCalendar}
+              calendarTokenExpired={calendarTokenExpired}
+              calendarSyncError={calendarSyncError}
+              onSyncCalendarNow={handleSyncCalendarNow}
+              onReconnectCalendar={handleConnectGoogleCalendar}
+              onOpenSettings={() => setRoute({ type: 'settings' })}
+              onMakeTaskFromEvent={handleMakeTaskFromEvent}
               onAddTaskToInbox={handleAddTaskToInbox}
               onToggleStatus={handleToggleTask}
               onSelectTask={(task) => setSelectedTaskId(task.id)}
@@ -516,11 +833,35 @@ function PlannerShell() {
             />
           )}
 
+          {route.type === 'upcoming' && (
+            <UpcomingView
+              tasks={tasks}
+              events={calendarEvents}
+              areas={areas}
+              calendarSettings={calendarSettings}
+              todayStr={todayStr}
+              canStarMore={canStarMore}
+              isSyncingCalendar={isSyncingCalendar}
+              calendarTokenExpired={calendarTokenExpired}
+              calendarSyncError={calendarSyncError}
+              onSyncNow={handleSyncCalendarNow}
+              onReconnectCalendar={handleConnectGoogleCalendar}
+              onToggleStatus={handleToggleTask}
+              onSelectTask={(task) => setSelectedTaskId(task.id)}
+              onQuickAssign={handleQuickAssign}
+              onToggleStar={handleToggleStar}
+              onMakeTaskFromEvent={handleMakeTaskFromEvent}
+            />
+          )}
+
           {route.type === 'area' && currentArea && (
             <AreaView
               area={currentArea}
               tasks={tasks}
+              events={calendarEvents}
               areasMap={areasMap}
+              calendarsMap={calendarsMap}
+              calendarConnected={calendarSettings.connected}
               todayStr={todayStr}
               canStarMore={canStarMore}
               onAddTaskToArea={handleAddTaskToArea}
@@ -528,6 +869,7 @@ function PlannerShell() {
               onSelectTask={(task) => setSelectedTaskId(task.id)}
               onQuickAssign={handleQuickAssign}
               onToggleStar={handleToggleStar}
+              onMakeTaskFromEvent={handleMakeTaskFromEvent}
             />
           )}
 
@@ -551,6 +893,14 @@ function PlannerShell() {
               userEmail={user.email}
               settings={settings}
               areas={areas}
+              calendarSettings={calendarSettings}
+              isSyncingCalendar={isSyncingCalendar}
+              calendarTokenExpired={calendarTokenExpired}
+              calendarSyncError={calendarSyncError}
+              onConnectGoogleCalendar={handleConnectGoogleCalendar}
+              onDisconnectGoogleCalendar={handleDisconnectGoogleCalendar}
+              onSyncCalendarNow={handleSyncCalendarNow}
+              onUpdateCalendarConfig={handleUpdateCalendarConfig}
               onUpdateSettings={handleUpdateSettings}
               onCreateArea={handleCreateArea}
               onUpdateArea={handleUpdateArea}
@@ -572,7 +922,7 @@ function PlannerShell() {
         <Plus className="w-6 h-6 stroke-[2.5]" />
       </button>
 
-      {/* Mobile Bottom Tab Bar listing Today and all Areas */}
+      {/* Mobile Bottom Tab Bar listing Today, Upcoming, and all Areas */}
       <nav
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 flex items-center overflow-x-auto px-2 gap-1"
@@ -589,6 +939,21 @@ function PlannerShell() {
           <CalendarCheck className="w-5 h-5" />
           <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
             Today
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setRoute({ type: 'upcoming' })}
+          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
+            route.type === 'upcoming'
+              ? 'text-sky-600 dark:text-sky-400 font-semibold'
+              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <CalendarDays className="w-5 h-5" />
+          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+            Upcoming
           </span>
         </button>
 
