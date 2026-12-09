@@ -1,0 +1,6 @@
+{
+  "name": "Cadence Personal Planner",
+  "description": "A calm, mobile-first personal planner with customizable areas, subtasks, and quick capture powered by Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

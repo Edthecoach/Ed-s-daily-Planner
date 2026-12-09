@@ -1,0 +1,258 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "Per-user preferences and initialization state for the personal planner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "The authenticated Firebase user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "autoCompleteParent": {
+          "type": "boolean",
+          "description": "When true, checking the last open subtask automatically completes its parent task."
+        },
+        "seededAreas": {
+          "type": "boolean",
+          "description": "Indicates whether default starter areas have been created on first sign-in."
+        },
+        "themeMode": {
+          "type": "string",
+          "description": "UI color theme preference.",
+          "enum": ["system", "light", "dark"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user settings were initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user settings were last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "autoCompleteParent",
+        "seededAreas",
+        "themeMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Area": {
+      "title": "Area",
+      "description": "A customizable life or work area that groups tasks and modules.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique area document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns this area.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the area.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color code for the area accent.",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "icon": {
+          "type": "string",
+          "description": "Lucide icon identifier for the area.",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Manual display order index."
+        },
+        "type": {
+          "type": "string",
+          "description": "Module classification for future domain expansions.",
+          "enum": ["list", "projects", "coaching", "fitness"]
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the area is archived and hidden from primary navigation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the area was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the area was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "color",
+        "icon",
+        "sortOrder",
+        "type",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "A personal task or single-level subtask with scheduling, priority, and area assignment.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique task document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns this task.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Task title.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "notes": {
+          "type": "string",
+          "description": "Detailed task notes.",
+          "minLength": 0,
+          "maxLength": 5000
+        },
+        "areaId": {
+          "type": "string",
+          "description": "ID of the assigned Area, or null if in Inbox.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentId": {
+          "type": "string",
+          "description": "ID of the parent Task if this is a subtask, or null for top-level tasks.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Completion state of the task.",
+          "enum": ["open", "done"]
+        },
+        "dueDate": {
+          "type": "string",
+          "description": "Optional YYYY-MM-DD due date string or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dueTime": {
+          "type": "string",
+          "description": "Optional HH:MM 24-hour time string or null.",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority level of the task.",
+          "enum": ["none", "low", "medium", "high"]
+        },
+        "reminderAt": {
+          "type": "string",
+          "description": "Optional ISO reminder datetime string (stored for future reminder module) or null.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "position": {
+          "type": "number",
+          "description": "Numeric ordering index for manual sorting and drag-to-reorder."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the task was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the task was last updated."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the task was marked done, or null when open."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "notes",
+        "areaId",
+        "parentId",
+        "status",
+        "dueDate",
+        "dueTime",
+        "priority",
+        "reminderAt",
+        "position",
+        "createdAt",
+        "updatedAt",
+        "completedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/userSettings/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSettings"
+      },
+      "description": "Per-user settings and area seeding flag keyed by Firebase Auth UID."
+    },
+    "/areas/{areaId}": {
+      "schema": {
+        "$ref": "#/entities/Area"
+      },
+      "description": "User life and work areas with custom colors, icons, sortOrder, and module types."
+    },
+    "/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/Task"
+      },
+      "description": "Top-level tasks and single-level subtasks owned by the user."
+    }
+  }
+}
