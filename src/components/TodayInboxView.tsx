@@ -6,8 +6,13 @@ import {
   AlertCircle,
   Plus,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Star,
+  Calendar,
 } from 'lucide-react';
 import { Area, Task } from '../types/planner';
+import { getOffsetDateString } from '../utils/plannerUtils';
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
 
@@ -19,7 +24,39 @@ interface TodayInboxViewProps {
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
   onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
+  onToggleStar: (task: Task) => void;
   onNavigateArea: (areaId: string) => void;
+}
+
+type TodayGroupingMode = 'area' | 'timeOfDay';
+type TimeOfDayBucket = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
+function getTimeOfDayBucket(dueTime: string | null): TimeOfDayBucket {
+  if (!dueTime) return 'anytime';
+  const hour = Number(dueTime.split(':')[0]);
+  if (Number.isNaN(hour)) return 'anytime';
+  if (hour < 12) return 'morning';
+  if (hour < 17) return 'afternoon';
+  return 'evening';
+}
+
+function getGreetingForCurrentTime(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/**
+ * Deduplicates subtasks when their parent task is also present in the same section.
+ * "A subtask due today appears on its own row with its parent's title as a small label.
+ *  Don't show it twice if its parent is also due today."
+ */
+function deduplicateSubtasksWithParentInList(list: Task[]): Task[] {
+  const parentIdsInList = new Set(
+    list.filter((t) => t.parentId === null).map((t) => t.id)
+  );
+  return list.filter((t) => !t.parentId || !parentIdsInList.has(t.parentId));
 }
 
 export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
@@ -30,30 +67,65 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   onToggleStatus,
   onSelectTask,
   onQuickAssign,
+  onToggleStar,
   onNavigateArea,
 }) => {
   const [inboxDraft, setInboxDraft] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [groupingMode, setGroupingMode] = useState<TodayGroupingMode>('area');
+  const [overdueCollapsed, setOverdueCollapsed] = useState(false);
 
   const activeAreas = areas.filter((a) => !a.archived);
   const areasMap = new Map<string, Area>(areas.map((a) => [a.id, a]));
-
-  // Open tasks (including subtasks that have their own dueDate)
   const openTasks = tasks.filter((t) => t.status === 'open');
 
-  // 1. Inbox: top-level open tasks with areaId === null
-  const inboxTasks = openTasks.filter((t) => t.areaId === null && t.parentId === null);
+  // Top 3 Starred Tasks for Today (resets daily because starredDate must match todayStr)
+  const topThreeTasks = openTasks
+    .filter((t) => t.starredDate === todayStr)
+    .slice(0, 3);
+  const canStarMore = topThreeTasks.length < 3;
 
-  // 2. Overdue: open tasks (top-level or subtask) with dueDate < todayStr
-  const overdueTasks = openTasks
+  // 1. Overdue: open tasks with dueDate < todayStr (deduplicated if parent is also overdue)
+  const rawOverdue = openTasks
     .filter((t) => Boolean(t.dueDate && t.dueDate < todayStr))
-    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || a.position - b.position);
+    .sort(
+      (a, b) =>
+        (a.dueDate || '').localeCompare(b.dueDate || '') ||
+        a.position - b.position
+    );
+  const overdueTasks = deduplicateSubtasksWithParentInList(rawOverdue);
 
-  // 3. Today: open tasks (top-level or subtask) with dueDate === todayStr, grouped by area
-  const dueTodayTasks = openTasks.filter((t) => t.dueDate === todayStr);
+  // 2. Today: open tasks with dueDate === todayStr (deduplicated if parent is also due today)
+  const rawDueToday = openTasks
+    .filter((t) => t.dueDate === todayStr)
+    .sort(
+      (a, b) =>
+        (a.dueTime || '99:99').localeCompare(b.dueTime || '99:99') ||
+        a.position - b.position
+    );
+  const dueTodayTasks = deduplicateSubtasksWithParentInList(rawDueToday);
 
-  // Build area groups for tasks due today (including Inbox tasks due today)
-  const todayGroups: {
+  // 3. Later This Week: open tasks due after today within the next 7 days
+  const weekEndStr = getOffsetDateString(7);
+  const rawLaterThisWeek = openTasks
+    .filter((t) => Boolean(t.dueDate && t.dueDate > todayStr && t.dueDate <= weekEndStr))
+    .sort(
+      (a, b) =>
+        (a.dueDate || '').localeCompare(b.dueDate || '') ||
+        a.position - b.position
+    );
+  const laterThisWeekTasks = deduplicateSubtasksWithParentInList(rawLaterThisWeek);
+
+  // 4. Inbox: open top-level tasks with areaId === null
+  const inboxTasks = openTasks.filter(
+    (t) => t.areaId === null && t.parentId === null
+  );
+
+  // Total tasks left for today (Today + Overdue)
+  const tasksLeftTodayCount = overdueTasks.length + dueTodayTasks.length;
+
+  // Build Area Groups for Today
+  const todayAreaGroups: {
     key: string;
     area: Area | null;
     items: Task[];
@@ -61,7 +133,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
 
   const inboxDueToday = dueTodayTasks.filter((t) => !t.areaId);
   if (inboxDueToday.length > 0) {
-    todayGroups.push({
+    todayAreaGroups.push({
       key: 'inbox',
       area: null,
       items: inboxDueToday,
@@ -71,7 +143,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   for (const area of activeAreas) {
     const areaItems = dueTodayTasks.filter((t) => t.areaId === area.id);
     if (areaItems.length > 0) {
-      todayGroups.push({
+      todayAreaGroups.push({
         key: area.id,
         area,
         items: areaItems,
@@ -79,11 +151,10 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     }
   }
 
-  // Also include archived areas if any due-today task still references them
   for (const area of areas.filter((a) => a.archived)) {
     const areaItems = dueTodayTasks.filter((t) => t.areaId === area.id);
     if (areaItems.length > 0) {
-      todayGroups.push({
+      todayAreaGroups.push({
         key: area.id,
         area,
         items: areaItems,
@@ -91,10 +162,25 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     }
   }
 
-  // 4. Upcoming: open tasks (top-level or subtask) with dueDate > todayStr
-  const upcomingTasks = openTasks
-    .filter((t) => Boolean(t.dueDate && t.dueDate > todayStr))
-    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || a.position - b.position);
+  // Build Time-of-Day Groups for Today
+  const timeOfDayDefinitions: {
+    key: TimeOfDayBucket;
+    label: string;
+  }[] = [
+    { key: 'morning', label: 'Morning' },
+    { key: 'afternoon', label: 'Afternoon' },
+    { key: 'evening', label: 'Evening' },
+    { key: 'anytime', label: 'Anytime' },
+  ];
+
+  const todayTimeGroups = timeOfDayDefinitions
+    .map((bucket) => ({
+      ...bucket,
+      items: dueTodayTasks.filter(
+        (t) => getTimeOfDayBucket(t.dueTime) === bucket.key
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
 
   const handleInboxSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,13 +195,18 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     }
   };
 
+  const isEverythingTodayAndWeekDone =
+    overdueTasks.length === 0 &&
+    dueTodayTasks.length === 0 &&
+    laterThisWeekTasks.length === 0;
+
   return (
     <div className="space-y-8 pb-24 lg:pb-12">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+      {/* Greeting, Today's Date, and Tasks Left Today */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Today & Inbox
+            {getGreetingForCurrentTime()}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
             {new Date().toLocaleDateString(undefined, {
@@ -124,17 +215,185 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
               day: 'numeric',
             })}
             {' · '}
-            {dueTodayTasks.length} due today
-            {overdueTasks.length > 0 ? ` · ${overdueTasks.length} overdue` : ''}
+            <span className="font-medium text-slate-700 dark:text-slate-300">
+              {tasksLeftTodayCount === 0
+                ? '0 tasks left today'
+                : `${tasksLeftTodayCount} ${
+                    tasksLeftTodayCount === 1 ? 'task' : 'tasks'
+                  } left today`}
+            </span>
           </p>
+        </div>
+
+        {/* Grouping Mode Toggle: By Area vs By Time of Day */}
+        <div
+          role="group"
+          aria-label="Group today tasks by"
+          className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 self-start sm:self-auto"
+        >
+          <button
+            type="button"
+            onClick={() => setGroupingMode('area')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              groupingMode === 'area'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            By Area
+          </button>
+          <button
+            type="button"
+            onClick={() => setGroupingMode('timeOfDay')}
+            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              groupingMode === 'timeOfDay'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            By Time of Day
+          </button>
         </div>
       </div>
 
-      {/* Desktop 2-column balanced layout, Mobile stacked */}
+      {/* Reserved Placeholder at top of Today: Calendar Events */}
+      <section
+        aria-label="Calendar events"
+        className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-4 py-3.5 flex items-center justify-between gap-3"
+      >
+        <div className="flex items-center gap-2.5">
+          <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+          <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+            Calendar events
+          </h2>
+        </div>
+        <span className="text-xs text-slate-400 dark:text-slate-500">
+          Calendar not connected yet
+        </span>
+      </section>
+
+      {/* Pinned Card: Top 3 for Today */}
+      <section
+        aria-labelledby="section-top-3"
+        className="rounded-2xl bg-white dark:bg-slate-900 border border-amber-200/90 dark:border-amber-900/50 overflow-hidden"
+      >
+        <div className="px-4 py-2.5 bg-amber-50/70 dark:bg-amber-950/30 border-b border-amber-100 dark:border-amber-900/40 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            <Star className="w-4 h-4 fill-amber-500 text-amber-500" />
+            <h2 id="section-top-3">Top 3 for today</h2>
+          </div>
+          <span className="text-xs text-amber-700 dark:text-amber-400 tabular-nums">
+            {topThreeTasks.length} / 3
+          </span>
+        </div>
+
+        {topThreeTasks.length === 0 ? (
+          <div className="px-4 py-4 text-xs text-slate-500 dark:text-slate-400">
+            Star up to three tasks to pin your highest priorities here for today. Stars reset automatically each day.
+          </div>
+        ) : (
+          <div>
+            {topThreeTasks.map((task) => (
+              <TaskRowItem
+                key={`top3-${task.id}`}
+                task={task}
+                allTasks={tasks}
+                areasMap={areasMap}
+                todayStr={todayStr}
+                showAreaLabel={true}
+                canStarMore={canStarMore}
+                onToggleStatus={onToggleStatus}
+                onSelectTask={onSelectTask}
+                onQuickAssign={onQuickAssign}
+                onToggleStar={onToggleStar}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Desktop 2-column layout: Today sections on left, Inbox on right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left/Primary Column: Today (Overdue first, then Due Today grouped by area) & Upcoming */}
         <div className="lg:col-span-7 space-y-8">
-          {/* TODAY SECTION (Shows Overdue tasks first, then Tasks due today grouped by area) */}
+          {/* Global "All clear" empty state when Overdue, Today, and Later This Week are all empty */}
+          {isEverythingTodayAndWeekDone && (
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
+              <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 stroke-[1.75]" />
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                All clear
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Everything scheduled for today and this week is complete.
+              </p>
+            </div>
+          )}
+
+          {/* 1. OVERDUE SECTION (First in order, collapsible, with count beside header) */}
+          <section aria-labelledby="section-overdue">
+            <div className="flex items-center justify-between mb-3">
+              <button
+                type="button"
+                onClick={() => setOverdueCollapsed((prev) => !prev)}
+                className="inline-flex items-center gap-2 text-left group focus-visible:outline-2 focus-visible:outline-sky-500 rounded-lg py-1"
+              >
+                {overdueCollapsed ? (
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                )}
+                <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+                <h2
+                  id="section-overdue"
+                  className="text-lg font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Overdue
+                </h2>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums ml-1">
+                  ({overdueTasks.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOverdueCollapsed((prev) => !prev)}
+                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                {overdueCollapsed ? 'Expand' : 'Collapse'}
+              </button>
+            </div>
+
+            {!overdueCollapsed && (
+              <>
+                {overdueTasks.length === 0 ? (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 text-center">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      All clear — no overdue tasks.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/50 overflow-hidden">
+                    {overdueTasks.map((task) => (
+                      <TaskRowItem
+                        key={task.id}
+                        task={task}
+                        allTasks={tasks}
+                        areasMap={areasMap}
+                        todayStr={todayStr}
+                        showAreaLabel={true}
+                        canStarMore={canStarMore}
+                        onToggleStatus={onToggleStatus}
+                        onSelectTask={onSelectTask}
+                        onQuickAssign={onQuickAssign}
+                        onToggleStar={onToggleStar}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          {/* 2. TODAY SECTION (Second in order, with count beside header, grouped by Area or Time of Day) */}
           <section aria-labelledby="section-today">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
@@ -145,55 +404,28 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 >
                   Today
                 </h2>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums ml-1">
+                  ({dueTodayTasks.length})
+                </span>
               </div>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {overdueTasks.length + dueTodayTasks.length} open
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
+                Swipe right to complete · left to reschedule
               </span>
             </div>
 
-            {overdueTasks.length === 0 && todayGroups.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
-                <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2.5 stroke-[1.75]" />
+            {dueTodayTasks.length === 0 ? (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-7 text-center">
+                <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto mb-2 stroke-[1.75]" />
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Nothing due today
+                  All clear
                 </h3>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                  You are all caught up for today. Capture new tasks in your Inbox or schedule items from any area.
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  No tasks remaining for today.
                 </p>
               </div>
-            ) : (
-              <div className="space-y-5">
-                {/* Overdue subsection inside Today */}
-                {overdueTasks.length > 0 && (
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/50 overflow-hidden">
-                    <div className="px-4 py-2.5 bg-rose-50/70 dark:bg-rose-950/30 border-b border-rose-100 dark:border-rose-900/40 flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
-                        <AlertCircle className="w-4 h-4" />
-                        <span>Overdue</span>
-                      </div>
-                      <span className="text-xs text-rose-600 dark:text-rose-400 tabular-nums">
-                        {overdueTasks.length}
-                      </span>
-                    </div>
-                    <div>
-                      {overdueTasks.map((task) => (
-                        <TaskRowItem
-                          key={task.id}
-                          task={task}
-                          allTasks={tasks}
-                          areasMap={areasMap}
-                          todayStr={todayStr}
-                          showAreaLabel={true}
-                          onToggleStatus={onToggleStatus}
-                          onSelectTask={onSelectTask}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Due Today grouped by Area */}
-                {todayGroups.map((group) => (
+            ) : groupingMode === 'area' ? (
+              <div className="space-y-4">
+                {todayAreaGroups.map((group) => (
                   <div
                     key={group.key}
                     className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
@@ -206,10 +438,13 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:underline"
                         >
                           <span
-                            className="w-2.5 h-2.5 rounded-sm shrink-0"
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: group.area.color }}
                           />
-                          <AreaIcon name={group.area.icon} className="w-3.5 h-3.5" />
+                          <AreaIcon
+                            name={group.area.icon}
+                            className="w-3.5 h-3.5"
+                          />
                           <span>{group.area.name}</span>
                         </button>
                       ) : (
@@ -231,9 +466,48 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           allTasks={tasks}
                           areasMap={areasMap}
                           todayStr={todayStr}
+                          showAreaLabel={true}
                           accentColor={group.area?.color}
+                          canStarMore={canStarMore}
                           onToggleStatus={onToggleStatus}
                           onSelectTask={onSelectTask}
+                          onQuickAssign={onQuickAssign}
+                          onToggleStar={onToggleStar}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {todayTimeGroups.map((group) => (
+                  <div
+                    key={group.key}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        {group.label}
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {group.items.length}
+                      </span>
+                    </div>
+                    <div>
+                      {group.items.map((task) => (
+                        <TaskRowItem
+                          key={task.id}
+                          task={task}
+                          allTasks={tasks}
+                          areasMap={areasMap}
+                          todayStr={todayStr}
+                          showAreaLabel={true}
+                          canStarMore={canStarMore}
+                          onToggleStatus={onToggleStatus}
+                          onSelectTask={onSelectTask}
+                          onQuickAssign={onQuickAssign}
+                          onToggleStar={onToggleStar}
                         />
                       ))}
                     </div>
@@ -243,73 +517,32 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
             )}
           </section>
 
-          {/* OVERDUE STANDALONE SUMMARY (When no overdue items exist, shows clear empty state so Overdue section is always visible) */}
-          <section aria-labelledby="section-overdue">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-                <h2
-                  id="section-overdue"
-                  className="text-lg font-semibold text-slate-900 dark:text-slate-100"
-                >
-                  Overdue
-                </h2>
-              </div>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {overdueTasks.length}
-              </span>
-            </div>
-
-            {overdueTasks.length === 0 ? (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 text-center">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No overdue tasks. Everything scheduled before today is complete.
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-                {overdueTasks.map((task) => (
-                  <TaskRowItem
-                    key={task.id}
-                    task={task}
-                    allTasks={tasks}
-                    areasMap={areasMap}
-                    todayStr={todayStr}
-                    showAreaLabel={true}
-                    onToggleStatus={onToggleStatus}
-                    onSelectTask={onSelectTask}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* UPCOMING SECTION */}
-          <section aria-labelledby="section-upcoming">
+          {/* 3. LATER THIS WEEK SECTION (Third in order, with count beside header) */}
+          <section aria-labelledby="section-later-week">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400" />
                 <h2
-                  id="section-upcoming"
+                  id="section-later-week"
                   className="text-lg font-semibold text-slate-900 dark:text-slate-100"
                 >
-                  Upcoming
+                  Later This Week
                 </h2>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums ml-1">
+                  ({laterThisWeekTasks.length})
+                </span>
               </div>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {upcomingTasks.length} scheduled
-              </span>
             </div>
 
-            {upcomingTasks.length === 0 ? (
+            {laterThisWeekTasks.length === 0 ? (
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 text-center">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No upcoming tasks scheduled after today.
+                  All clear for the rest of the week.
                 </p>
               </div>
             ) : (
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-                {upcomingTasks.map((task) => (
+                {laterThisWeekTasks.map((task) => (
                   <TaskRowItem
                     key={task.id}
                     task={task}
@@ -317,8 +550,11 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                     areasMap={areasMap}
                     todayStr={todayStr}
                     showAreaLabel={true}
+                    canStarMore={canStarMore}
                     onToggleStatus={onToggleStatus}
                     onSelectTask={onSelectTask}
+                    onQuickAssign={onQuickAssign}
+                    onToggleStar={onToggleStar}
                   />
                 ))}
               </div>
@@ -326,7 +562,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </section>
         </div>
 
-        {/* Right/Secondary Column: INBOX with 1-tap quick assignment */}
+        {/* Right Column: INBOX with 1-tap quick triage */}
         <div className="lg:col-span-5 space-y-4">
           <section aria-labelledby="section-inbox">
             <div className="flex items-center justify-between mb-3">
@@ -338,14 +574,13 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 >
                   Inbox
                 </h2>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums ml-1">
+                  ({inboxTasks.length})
+                </span>
               </div>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {inboxTasks.length} unsorted
-              </span>
             </div>
 
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-              {/* Quick Add to Inbox Field */}
               <form
                 onSubmit={handleInboxSubmit}
                 className="p-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2"
@@ -372,7 +607,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 <div className="p-8 text-center">
                   <Inbox className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2 stroke-[1.75]" />
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Inbox Zero
+                    All clear
                   </h3>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
                     Unassigned tasks land here. Tap any area or date button below a task to file it in one tap.
@@ -389,9 +624,11 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                       activeAreas={activeAreas}
                       todayStr={todayStr}
                       showQuickTriage={true}
+                      canStarMore={canStarMore}
                       onToggleStatus={onToggleStatus}
                       onSelectTask={onSelectTask}
                       onQuickAssign={onQuickAssign}
+                      onToggleStar={onToggleStar}
                     />
                   ))}
                 </div>

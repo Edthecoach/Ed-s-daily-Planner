@@ -32,6 +32,8 @@ import {
   AreaType,
   CreateAreaInput,
   CreateTaskInput,
+  RecurrenceRule,
+  RecurringMutationScope,
   Task,
   TaskPriority,
   TaskStatus,
@@ -40,6 +42,11 @@ import {
   UpdateTaskDetailsInput,
   UserSettings,
 } from '../types/planner';
+import {
+  getNextOccurrence,
+  shiftReminderWithOffset,
+  toLocalDateString,
+} from '../utils/recurrence';
 
 // Validation Constants Synchronized with firebase-blueprint.json & firestore.rules
 export const VALIDATION_LIMITS = {
@@ -82,7 +89,7 @@ function toDateOrNull(val: unknown): Date | null {
   return null;
 }
 
-function generateSafeId(prefix: string): string {
+export function generateSafeId(prefix: string): string {
   const rand = Math.random().toString(36).substring(2, 10);
   const ts = Date.now().toString(36);
   return `${prefix}_${ts}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, VALIDATION_LIMITS.ID_MAX_LEN);
@@ -102,6 +109,75 @@ function sanitizeTime(timeStr: string | null | undefined): string | null {
   if (!timeStr) return null;
   const trimmed = timeStr.trim();
   return VALIDATION_LIMITS.TIME_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export function sanitizeRecurrenceRule(
+  rule: RecurrenceRule | null | undefined
+): RecurrenceRule | null {
+  if (!rule) return null;
+
+  const frequency = ['daily', 'weekly', 'monthly', 'yearly'].includes(rule.frequency)
+    ? rule.frequency
+    : 'weekly';
+
+  const interval = Math.min(365, Math.max(1, Math.floor(Number(rule.interval) || 1)));
+
+  let daysOfWeek: number[] | null = null;
+  if (Array.isArray(rule.daysOfWeek)) {
+    const filtered = Array.from(
+      new Set(
+        rule.daysOfWeek
+          .map((d) => Math.floor(Number(d)))
+          .filter((d) => d >= 0 && d <= 6)
+      )
+    ).sort((a, b) => a - b);
+    daysOfWeek = filtered.slice(0, 7);
+  }
+
+  let dayOfMonth: number | null = null;
+  if (rule.dayOfMonth !== null && rule.dayOfMonth !== undefined) {
+    const dom = Math.floor(Number(rule.dayOfMonth));
+    if (dom >= 1 && dom <= 31) {
+      dayOfMonth = dom;
+    }
+  }
+
+  let nthWeekday: { n: number; weekday: number } | null = null;
+  if (rule.nthWeekday && typeof rule.nthWeekday === 'object') {
+    const nVal = Math.floor(Number(rule.nthWeekday.n));
+    const wVal = Math.floor(Number(rule.nthWeekday.weekday));
+    if ([1, 2, 3, 4, -1].includes(nVal) && wVal >= 0 && wVal <= 6) {
+      nthWeekday = { n: nVal, weekday: wVal };
+    }
+  }
+
+  const endType = ['never', 'onDate', 'afterCount'].includes(rule.endType)
+    ? rule.endType
+    : 'never';
+
+  const endDate = endType === 'onDate' ? sanitizeDate(rule.endDate) : null;
+
+  let endCount: number | null = null;
+  if (endType === 'afterCount' && rule.endCount !== null && rule.endCount !== undefined) {
+    const cnt = Math.floor(Number(rule.endCount));
+    if (cnt >= 1 && cnt <= 10000) {
+      endCount = cnt;
+    }
+  }
+
+  const basis = rule.basis === 'afterCompletion' ? 'afterCompletion' : 'fixed';
+
+  return {
+    frequency,
+    interval,
+    daysOfWeek,
+    dayOfMonth,
+    nthWeekday,
+    endType,
+    endDate,
+    endCount,
+    basis,
+  };
 }
 
 // ============================================================================
@@ -140,7 +216,6 @@ export async function ensureUserInitialized(uid: string): Promise<void> {
       return;
     }
 
-    // Check if the user already has any area documents to prevent duplicate seeding
     const existingAreasQuery = query(
       collection(db, 'areas'),
       where('ownerId', '==', uid),
@@ -363,7 +438,7 @@ export async function reorderAreas(orderedAreas: Area[]): Promise<void> {
 }
 
 // ============================================================================
-// Tasks & Subtasks Data Access
+// Tasks, Subtasks & Recurrence Data Access
 // ============================================================================
 
 export function subscribeToTasks(
@@ -395,6 +470,10 @@ export function subscribeToTasks(
           priority: (d.priority as TaskPriority) || 'none',
           reminderAt: d.reminderAt ?? null,
           position: Number(d.position ?? 0),
+          recurrence: sanitizeRecurrenceRule(d.recurrence),
+          seriesId: d.seriesId ?? null,
+          completedOccurrences: Number(d.completedOccurrences ?? 0),
+          starredDate: d.starredDate ?? null,
           createdAt: toDateOrNull(d.createdAt),
           updatedAt: toDateOrNull(d.updatedAt),
           completedAt: toDateOrNull(d.completedAt),
@@ -417,6 +496,11 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
     throw new Error('Task title cannot be empty.');
   }
 
+  const cleanRecurrence = sanitizeRecurrenceRule(input.recurrence);
+  const seriesId = cleanRecurrence
+    ? input.seriesId || generateSafeId('series')
+    : input.seriesId ?? null;
+
   try {
     await setDoc(doc(db, 'tasks', taskId), {
       id: taskId,
@@ -433,6 +517,10 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
         ? input.reminderAt.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
         : null,
       position: typeof input.position === 'number' ? input.position : Date.now(),
+      recurrence: cleanRecurrence,
+      seriesId,
+      completedOccurrences: Math.max(0, Math.floor(Number(input.completedOccurrences ?? 0))),
+      starredDate: sanitizeDate(input.starredDate),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       completedAt: null,
@@ -443,6 +531,88 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
   }
 }
 
+/**
+ * Helper that appends the next recurring occurrence and its reset subtasks into an active WriteBatch.
+ */
+function appendNextRecurringOccurrenceToBatch(
+  batch: ReturnType<typeof writeBatch>,
+  completedOrSkippedTask: Task,
+  allTasks: Task[],
+  nextDueDate: string,
+  nextCompletedOccurrences: number
+): void {
+  const nextTaskId = generateSafeId('task');
+  const seriesId = completedOrSkippedTask.seriesId || generateSafeId('series');
+  const shiftedReminder = shiftReminderWithOffset(
+    completedOrSkippedTask.reminderAt,
+    completedOrSkippedTask.dueDate,
+    nextDueDate
+  );
+
+  batch.set(doc(db, 'tasks', nextTaskId), {
+    id: nextTaskId,
+    ownerId: completedOrSkippedTask.ownerId,
+    title: completedOrSkippedTask.title.slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN),
+    notes: (completedOrSkippedTask.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+    areaId: completedOrSkippedTask.areaId ?? null,
+    parentId: null,
+    status: 'open',
+    dueDate: sanitizeDate(nextDueDate),
+    dueTime: sanitizeTime(completedOrSkippedTask.dueTime),
+    priority: completedOrSkippedTask.priority ?? 'none',
+    reminderAt: shiftedReminder
+      ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
+      : null,
+    position: completedOrSkippedTask.position,
+    recurrence: sanitizeRecurrenceRule(completedOrSkippedTask.recurrence),
+    seriesId,
+    completedOccurrences: nextCompletedOccurrences,
+    starredDate: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    completedAt: null,
+  });
+
+  // Copy all subtasks of the completed task, reset to open
+  const subtasks = allTasks
+    .filter((t) => t.parentId === completedOrSkippedTask.id)
+    .sort((a, b) => a.position - b.position);
+
+  for (const sub of subtasks) {
+    const newSubId = generateSafeId('task');
+    const shiftedSubDueDate =
+      sub.dueDate && completedOrSkippedTask.dueDate
+        ? shiftReminderWithOffset(
+            sub.dueDate,
+            completedOrSkippedTask.dueDate,
+            nextDueDate
+          )
+        : sub.dueDate;
+
+    batch.set(doc(db, 'tasks', newSubId), {
+      id: newSubId,
+      ownerId: completedOrSkippedTask.ownerId,
+      title: sub.title.slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN),
+      notes: (sub.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+      areaId: sub.areaId ?? completedOrSkippedTask.areaId ?? null,
+      parentId: nextTaskId,
+      status: 'open',
+      dueDate: sanitizeDate(shiftedSubDueDate),
+      dueTime: sanitizeTime(sub.dueTime),
+      priority: sub.priority ?? 'none',
+      reminderAt: null,
+      position: sub.position,
+      recurrence: null,
+      seriesId: null,
+      completedOccurrences: 0,
+      starredDate: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      completedAt: null,
+    });
+  }
+}
+
 export async function toggleTaskStatus(
   task: Task,
   allTasks: Task[],
@@ -450,16 +620,48 @@ export async function toggleTaskStatus(
 ): Promise<void> {
   const nextStatus: TaskStatus = task.status === 'open' ? 'done' : 'open';
   const path = `tasks/${task.id}`;
+  const todayStr = toLocalDateString(new Date());
 
   try {
     const batch = writeBatch(db);
     const taskRef = doc(db, 'tasks', task.id);
 
-    batch.update(taskRef, {
-      status: nextStatus,
-      completedAt: nextStatus === 'done' ? serverTimestamp() : null,
-      updatedAt: serverTimestamp(),
-    });
+    const isRecurringTopLevel =
+      task.parentId === null && Boolean(task.recurrence);
+
+    const nextCompletedOccurrences =
+      nextStatus === 'done'
+        ? (task.completedOccurrences ?? 0) + 1
+        : Math.max(0, (task.completedOccurrences ?? 1) - 1);
+
+    if (isRecurringTopLevel) {
+      batch.update(taskRef, {
+        status: nextStatus,
+        completedAt: nextStatus === 'done' ? serverTimestamp() : null,
+        completedOccurrences: nextCompletedOccurrences,
+        updatedAt: serverTimestamp(),
+      });
+
+      // When a recurring task is completed, create the next open occurrence in the same series
+      if (nextStatus === 'done' && task.recurrence) {
+        const nextDueDate = getNextOccurrence(task, todayStr);
+        if (nextDueDate) {
+          appendNextRecurringOccurrenceToBatch(
+            batch,
+            task,
+            allTasks,
+            nextDueDate,
+            nextCompletedOccurrences
+          );
+        }
+      }
+    } else {
+      batch.update(taskRef, {
+        status: nextStatus,
+        completedAt: nextStatus === 'done' ? serverTimestamp() : null,
+        updatedAt: serverTimestamp(),
+      });
+    }
 
     // If checking a subtask and autoCompleteParent setting is enabled,
     // check whether this was the last open subtask of its parent.
@@ -472,9 +674,99 @@ export async function toggleTaskStatus(
           siblings.every((s) => (s.id === task.id ? true : s.status === 'done'));
 
         if (allSiblingsDone) {
-          batch.update(doc(db, 'tasks', parentTask.id), {
-            status: 'done',
-            completedAt: serverTimestamp(),
+          const parentIsRecurring = Boolean(parentTask.recurrence);
+          const parentNextCount = (parentTask.completedOccurrences ?? 0) + 1;
+
+          if (parentIsRecurring) {
+            batch.update(doc(db, 'tasks', parentTask.id), {
+              status: 'done',
+              completedAt: serverTimestamp(),
+              completedOccurrences: parentNextCount,
+              updatedAt: serverTimestamp(),
+            });
+            const nextParentDue = getNextOccurrence(parentTask, todayStr);
+            if (nextParentDue) {
+              appendNextRecurringOccurrenceToBatch(
+                batch,
+                parentTask,
+                allTasks,
+                nextParentDue,
+                parentNextCount
+              );
+            }
+          } else {
+            batch.update(doc(db, 'tasks', parentTask.id), {
+              status: 'done',
+              completedAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Skips the current occurrence of a recurring task without marking it completed,
+ * advancing the open occurrence to the next scheduled future date and resetting its subtasks.
+ */
+export async function skipRecurringOccurrence(
+  task: Task,
+  allTasks: Task[]
+): Promise<void> {
+  if (!task.recurrence) return;
+  const path = `tasks/${task.id}`;
+  const todayStr = toLocalDateString(new Date());
+
+  try {
+    const nextDueDate = getNextOccurrence(task, todayStr);
+    const batch = writeBatch(db);
+
+    if (!nextDueDate) {
+      // No future occurrences remain after skipping this one
+      const subtasks = allTasks.filter((t) => t.parentId === task.id);
+      for (const sub of subtasks) {
+        batch.delete(doc(db, 'tasks', sub.id));
+      }
+      batch.delete(doc(db, 'tasks', task.id));
+    } else {
+      const shiftedReminder = shiftReminderWithOffset(
+        task.reminderAt,
+        task.dueDate,
+        nextDueDate
+      );
+      batch.update(doc(db, 'tasks', task.id), {
+        title: task.title,
+        notes: task.notes,
+        areaId: task.areaId,
+        status: 'open',
+        dueDate: sanitizeDate(nextDueDate),
+        dueTime: sanitizeTime(task.dueTime),
+        priority: task.priority,
+        reminderAt: shiftedReminder
+          ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
+          : null,
+        position: task.position,
+        recurrence: sanitizeRecurrenceRule(task.recurrence),
+        seriesId: task.seriesId || generateSafeId('series'),
+        completedOccurrences: task.completedOccurrences ?? 0,
+        starredDate: null,
+        completedAt: null,
+        updatedAt: serverTimestamp(),
+      });
+
+      // Reset all subtasks of this recurring occurrence back to open
+      const subtasks = allTasks.filter((t) => t.parentId === task.id);
+      for (const sub of subtasks) {
+        if (sub.status !== 'open') {
+          batch.update(doc(db, 'tasks', sub.id), {
+            status: 'open',
+            completedAt: null,
             updatedAt: serverTimestamp(),
           });
         }
@@ -504,16 +796,61 @@ export async function quickAssignTask(
   }
 }
 
+export async function toggleTaskStarForToday(
+  task: Task,
+  todayStr: string,
+  allTasks: Task[]
+): Promise<{ success: boolean; reason?: string }> {
+  const isStarredToday = task.starredDate === todayStr;
+  if (!isStarredToday) {
+    const currentlyStarredCount = allTasks.filter(
+      (t) => t.status === 'open' && t.starredDate === todayStr
+    ).length;
+    if (currentlyStarredCount >= 3) {
+      return {
+        success: false,
+        reason: 'You can star up to 3 tasks for Top 3 Today.',
+      };
+    }
+  }
+
+  const path = `tasks/${task.id}`;
+  try {
+    await updateDoc(doc(db, 'tasks', task.id), {
+      starredDate: isStarredToday ? null : sanitizeDate(todayStr),
+      updatedAt: serverTimestamp(),
+    });
+    return { success: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateTaskDetails(
-  taskId: string,
-  currentStatus: TaskStatus,
-  input: UpdateTaskDetailsInput
+  task: Task,
+  input: UpdateTaskDetailsInput,
+  allTasks: Task[] = [],
+  scope: RecurringMutationScope = 'this_and_future'
 ): Promise<void> {
-  const path = `tasks/${taskId}`;
-  const cleanTitle = input.title.trim().slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN) || 'Untitled task';
-  const statusChanged = currentStatus !== input.status;
+  const path = `tasks/${task.id}`;
+  const cleanTitle =
+    input.title.trim().slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN) ||
+    'Untitled task';
+  const statusChanged = task.status !== input.status;
+  const cleanRecurrence = sanitizeRecurrenceRule(input.recurrence);
+
+  // If scope is 'this_only' on an existing series, detach this task from the series or apply only to this occurrence
+  const effectiveSeriesId =
+    scope === 'this_only'
+      ? cleanRecurrence
+        ? generateSafeId('series')
+        : null
+      : cleanRecurrence
+      ? input.seriesId || task.seriesId || generateSafeId('series')
+      : null;
 
   try {
+    const batch = writeBatch(db);
     const payload: Record<string, unknown> = {
       title: cleanTitle,
       notes: (input.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
@@ -526,14 +863,44 @@ export async function updateTaskDetails(
         ? input.reminderAt.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
         : null,
       position: Number(input.position),
+      recurrence: cleanRecurrence,
+      seriesId: effectiveSeriesId,
+      completedOccurrences: task.completedOccurrences ?? 0,
+      starredDate: task.starredDate ?? null,
       updatedAt: serverTimestamp(),
     };
 
     if (statusChanged) {
       payload.completedAt = input.status === 'done' ? serverTimestamp() : null;
+    } else {
+      payload.completedAt = task.completedAt;
     }
 
-    await updateDoc(doc(db, 'tasks', taskId), payload);
+    batch.update(doc(db, 'tasks', task.id), payload);
+
+    // If editing "this_and_future", also propagate template fields to any other open tasks in the same series
+    if (scope === 'this_and_future' && task.seriesId) {
+      const siblingOpenSeriesTasks = allTasks.filter(
+        (t) =>
+          t.id !== task.id &&
+          t.seriesId === task.seriesId &&
+          t.status === 'open'
+      );
+      for (const sib of siblingOpenSeriesTasks) {
+        batch.update(doc(db, 'tasks', sib.id), {
+          title: cleanTitle,
+          notes: (input.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+          areaId: input.areaId ?? null,
+          dueTime: sanitizeTime(input.dueTime),
+          priority: input.priority,
+          recurrence: cleanRecurrence,
+          seriesId: effectiveSeriesId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -560,21 +927,66 @@ export async function reorderTasks(orderedTasks: Task[]): Promise<void> {
 
 export async function deleteTaskWithSubtasks(
   taskId: string,
-  allTasks: Task[]
+  allTasks: Task[],
+  scope: RecurringMutationScope = 'this_and_future'
 ): Promise<void> {
   const path = `tasks/${taskId}`;
-  try {
-    const subtasks = allTasks.filter((t) => t.parentId === taskId);
-    if (subtasks.length === 0) {
-      await deleteDoc(doc(db, 'tasks', taskId));
-      return;
-    }
+  const targetTask = allTasks.find((t) => t.id === taskId);
+  if (!targetTask) return;
 
+  try {
     const batch = writeBatch(db);
+    const todayStr = toLocalDateString(new Date());
+
+    // Delete target task and its subtasks
+    const subtasks = allTasks.filter((t) => t.parentId === taskId);
     for (const sub of subtasks) {
       batch.delete(doc(db, 'tasks', sub.id));
     }
     batch.delete(doc(db, 'tasks', taskId));
+
+    if (targetTask.recurrence && targetTask.parentId === null) {
+      if (scope === 'this_only' && targetTask.status === 'open') {
+        // When deleting "This task only" on an open recurring task, spawn the next future occurrence
+        const otherOpenInSeries = targetTask.seriesId
+          ? allTasks.some(
+              (t) =>
+                t.id !== targetTask.id &&
+                t.seriesId === targetTask.seriesId &&
+                t.status === 'open'
+            )
+          : false;
+
+        if (!otherOpenInSeries) {
+          const nextDueDate = getNextOccurrence(targetTask, todayStr);
+          if (nextDueDate) {
+            appendNextRecurringOccurrenceToBatch(
+              batch,
+              targetTask,
+              allTasks,
+              nextDueDate,
+              targetTask.completedOccurrences ?? 0
+            );
+          }
+        }
+      } else if (scope === 'this_and_future' && targetTask.seriesId) {
+        // Delete any other open future tasks in the series and their subtasks
+        const futureOpenInSeries = allTasks.filter(
+          (t) =>
+            t.id !== targetTask.id &&
+            t.seriesId === targetTask.seriesId &&
+            t.status === 'open'
+        );
+        for (const fut of futureOpenInSeries) {
+          const futSubs = allTasks.filter((s) => s.parentId === fut.id);
+          for (const fs of futSubs) {
+            batch.delete(doc(db, 'tasks', fs.id));
+          }
+          batch.delete(doc(db, 'tasks', fut.id));
+        }
+      }
+    }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);

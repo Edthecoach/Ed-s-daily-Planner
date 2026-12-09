@@ -10,9 +10,12 @@ interface AreaViewProps {
   tasks: Task[];
   areasMap: Map<string, Area>;
   todayStr: string;
+  canStarMore: boolean;
   onAddTaskToArea: (title: string, areaId: string, dueDate: string | null) => Promise<void>;
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
+  onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
+  onToggleStar: (task: Task) => void;
 }
 
 export const AreaView: React.FC<AreaViewProps> = ({
@@ -20,16 +23,18 @@ export const AreaView: React.FC<AreaViewProps> = ({
   tasks,
   areasMap,
   todayStr,
+  canStarMore,
   onAddTaskToArea,
   onToggleStatus,
   onSelectTask,
+  onQuickAssign,
+  onToggleStar,
 }) => {
   const [titleDraft, setTitleDraft] = useState('');
   const [dueDateDraft, setDueDateDraft] = useState<string>('');
   const [showCompleted, setShowCompleted] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
 
-  // Top-level tasks belonging to this area
   const areaTopTasks = tasks.filter(
     (t) => t.areaId === area.id && t.parentId === null
   );
@@ -41,7 +46,6 @@ export const AreaView: React.FC<AreaViewProps> = ({
   const completedCount = areaTopTasks.filter((t) => t.status === 'done').length;
   const openCount = areaTopTasks.filter((t) => t.status === 'open').length;
 
-  // Group visible tasks by due date
   const overdueGroup: Task[] = [];
   const datedGroupsMap = new Map<string, Task[]>();
   const undatedGroup: Task[] = [];
@@ -62,7 +66,12 @@ export const AreaView: React.FC<AreaViewProps> = ({
     a.localeCompare(b)
   );
 
-  const dateSections: { key: string; title: string; isOverdue?: boolean; items: Task[] }[] = [];
+  const dateSections: {
+    key: string;
+    title: string;
+    isOverdue?: boolean;
+    items: Task[];
+  }[] = [];
 
   if (overdueGroup.length > 0) {
     dateSections.push({
@@ -106,7 +115,6 @@ export const AreaView: React.FC<AreaViewProps> = ({
 
   return (
     <div className="space-y-6 pb-24 lg:pb-12">
-      {/* Area Header with Color Accent */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3.5">
           <div
@@ -127,7 +135,6 @@ export const AreaView: React.FC<AreaViewProps> = ({
           </div>
         </div>
 
-        {/* Show / Hide Completed Toggle Button */}
         <button
           type="button"
           onClick={() => setShowCompleted((prev) => !prev)}
@@ -147,7 +154,6 @@ export const AreaView: React.FC<AreaViewProps> = ({
         </button>
       </div>
 
-      {/* Add Task Field at the Top */}
       <form
         onSubmit={handleAddSubmit}
         className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shadow-2xs"
@@ -183,7 +189,6 @@ export const AreaView: React.FC<AreaViewProps> = ({
         </div>
       </form>
 
-      {/* Tasks Grouped by Due Date */}
       {dateSections.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
           <CheckCircle2
@@ -191,7 +196,7 @@ export const AreaView: React.FC<AreaViewProps> = ({
             style={{ color: area.color }}
           />
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            No {showCompleted ? '' : 'open '}tasks in {area.name}
+            All clear in {area.name}
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             {completedCount > 0 && !showCompleted
@@ -229,9 +234,13 @@ export const AreaView: React.FC<AreaViewProps> = ({
                     allTasks={tasks}
                     areasMap={areasMap}
                     todayStr={todayStr}
+                    showAreaLabel={true}
                     accentColor={area.color}
+                    canStarMore={canStarMore}
                     onToggleStatus={onToggleStatus}
                     onSelectTask={onSelectTask}
+                    onQuickAssign={onQuickAssign}
+                    onToggleStar={onToggleStar}
                   />
                 ))}
               </div>

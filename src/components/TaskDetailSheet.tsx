@@ -9,42 +9,115 @@ import {
   ArrowDown,
   CornerLeftUp,
   AlertTriangle,
+  Repeat,
+  SkipForward,
+  Star,
 } from 'lucide-react';
 import {
   Area,
   CreateTaskInput,
+  RecurrenceBasis,
+  RecurrenceEndType,
+  RecurrenceFrequency,
+  RecurrenceRule,
+  RecurringMutationScope,
   Task,
   TaskPriority,
   TaskStatus,
   UpdateTaskDetailsInput,
 } from '../types/planner';
-import { getSubtaskProgress } from '../utils/plannerUtils';
+import { getSubtaskProgress, getTodayDateString } from '../utils/plannerUtils';
+import {
+  describeRecurrence,
+  getNextOccurrence,
+  parseLocalNoon,
+} from '../utils/recurrence';
 
 interface TaskDetailSheetProps {
   task: Task | null;
   allTasks: Task[];
   areas: Area[];
+  todayStr: string;
+  canStarMore: boolean;
   onClose: () => void;
   onSelectTask: (task: Task) => void;
   onSaveTaskDetails: (
-    taskId: string,
-    currentStatus: TaskStatus,
-    input: UpdateTaskDetailsInput
+    task: Task,
+    input: UpdateTaskDetailsInput,
+    scope: RecurringMutationScope
   ) => Promise<void>;
   onToggleStatus: (task: Task) => Promise<void>;
+  onToggleStar: (task: Task) => Promise<void>;
+  onSkipOccurrence: (task: Task) => Promise<void>;
   onCreateSubtask: (input: CreateTaskInput) => Promise<void>;
   onReorderSubtasks: (orderedSubtasks: Task[]) => Promise<void>;
-  onDeleteTask: (taskId: string) => Promise<void>;
+  onDeleteTask: (taskId: string, scope: RecurringMutationScope) => Promise<void>;
+}
+
+type RepeatPreset =
+  | 'none'
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'yearly'
+  | 'custom';
+
+const WEEKDAY_BUTTONS = [
+  { day: 0, short: 'Sun' },
+  { day: 1, short: 'Mon' },
+  { day: 2, short: 'Tue' },
+  { day: 3, short: 'Wed' },
+  { day: 4, short: 'Thu' },
+  { day: 5, short: 'Fri' },
+  { day: 6, short: 'Sat' },
+];
+
+function detectPreset(rule: RecurrenceRule | null): RepeatPreset {
+  if (!rule) return 'none';
+  if (
+    rule.endType !== 'never' ||
+    rule.basis !== 'fixed' ||
+    rule.nthWeekday !== null
+  ) {
+    return 'custom';
+  }
+  if (rule.frequency === 'daily' && rule.interval === 1) return 'daily';
+  if (rule.frequency === 'weekly') {
+    const days = rule.daysOfWeek || [];
+    if (
+      rule.interval === 1 &&
+      days.length === 5 &&
+      days[0] === 1 &&
+      days[1] === 2 &&
+      days[2] === 3 &&
+      days[3] === 4 &&
+      days[4] === 5
+    ) {
+      return 'weekdays';
+    }
+    if (rule.interval === 1 && days.length <= 1) return 'weekly';
+    if (rule.interval === 2 && days.length <= 1) return 'biweekly';
+    return 'custom';
+  }
+  if (rule.frequency === 'monthly' && rule.interval === 1) return 'monthly';
+  if (rule.frequency === 'yearly' && rule.interval === 1) return 'yearly';
+  return 'custom';
 }
 
 export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   task,
   allTasks,
   areas,
+  todayStr,
+  canStarMore,
   onClose,
   onSelectTask,
   onSaveTaskDetails,
   onToggleStatus,
+  onToggleStar,
+  onSkipOccurrence,
   onCreateSubtask,
   onReorderSubtasks,
   onDeleteTask,
@@ -59,12 +132,21 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   const [reminderAt, setReminderAt] = useState('');
   const [position, setPosition] = useState<number>(0);
 
+  // Recurrence state
+  const [preset, setPreset] = useState<RepeatPreset>('none');
+  const [recurrence, setRecurrence] = useState<RecurrenceRule | null>(null);
+  const [monthlyMode, setMonthlyMode] = useState<'dayOfMonth' | 'nthWeekday'>(
+    'dayOfMonth'
+  );
+
+  // Subtask form state
   const [subtaskTitle, setSubtaskTitle] = useState('');
   const [subtaskDueDate, setSubtaskDueDate] = useState('');
   const [subtaskPriority, setSubtaskPriority] = useState<TaskPriority>('none');
 
   const [draggedSubtaskId, setDraggedSubtaskId] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmEditScopeOpen, setConfirmEditScopeOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -78,12 +160,22 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     setPriority(task.priority);
     setReminderAt(task.reminderAt ?? '');
     setPosition(task.position);
+
+    const existingRec = task.recurrence ?? null;
+    setRecurrence(existingRec);
+    setPreset(detectPreset(existingRec));
+    setMonthlyMode(existingRec?.nthWeekday ? 'nthWeekday' : 'dayOfMonth');
+
     setConfirmDeleteOpen(false);
+    setConfirmEditScopeOpen(false);
   }, [task]);
 
   if (!task) return null;
 
   const isSubtask = task.parentId !== null;
+  const isExistingRecurringSeries = Boolean(task.recurrence || task.seriesId);
+  const isStarredToday = task.starredDate === todayStr;
+
   const parentTask = isSubtask
     ? allTasks.find((t) => t.id === task.parentId) || null
     : null;
@@ -96,26 +188,185 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
 
   const progress = !isSubtask ? getSubtaskProgress(task.id, allTasks) : null;
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const referenceDateStr = dueDate || task.dueDate || getTodayDateString();
+  const referenceNoon = parseLocalNoon(referenceDateStr);
+  const defaultWeekday = referenceNoon.getDay();
+  const defaultDayOfMonth = referenceNoon.getDate();
+
+  const applyPresetChange = (nextPreset: RepeatPreset) => {
+    setPreset(nextPreset);
+    if (nextPreset === 'none') {
+      setRecurrence(null);
+      return;
+    }
+
+    const baseRule: RecurrenceRule = recurrence || {
+      frequency: 'weekly',
+      interval: 1,
+      daysOfWeek: [defaultWeekday],
+      dayOfMonth: null,
+      nthWeekday: null,
+      endType: 'never',
+      endDate: null,
+      endCount: null,
+      basis: 'fixed',
+    };
+
+    switch (nextPreset) {
+      case 'daily':
+        setRecurrence({
+          frequency: 'daily',
+          interval: 1,
+          daysOfWeek: null,
+          dayOfMonth: null,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'weekdays':
+        setRecurrence({
+          frequency: 'weekly',
+          interval: 1,
+          daysOfWeek: [1, 2, 3, 4, 5],
+          dayOfMonth: null,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'weekly':
+        setRecurrence({
+          frequency: 'weekly',
+          interval: 1,
+          daysOfWeek: [defaultWeekday],
+          dayOfMonth: null,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'biweekly':
+        setRecurrence({
+          frequency: 'weekly',
+          interval: 2,
+          daysOfWeek: [defaultWeekday],
+          dayOfMonth: null,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'monthly':
+        setMonthlyMode('dayOfMonth');
+        setRecurrence({
+          frequency: 'monthly',
+          interval: 1,
+          daysOfWeek: null,
+          dayOfMonth: defaultDayOfMonth,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'yearly':
+        setRecurrence({
+          frequency: 'yearly',
+          interval: 1,
+          daysOfWeek: null,
+          dayOfMonth: defaultDayOfMonth,
+          nthWeekday: null,
+          endType: 'never',
+          endDate: null,
+          endCount: null,
+          basis: 'fixed',
+        });
+        break;
+      case 'custom':
+        if (!recurrence) {
+          setRecurrence(baseRule);
+        }
+        break;
+    }
+  };
+
+  const updateCustomRecurrence = (patch: Partial<RecurrenceRule>) => {
+    setPreset('custom');
+    const current: RecurrenceRule = recurrence || {
+      frequency: 'weekly',
+      interval: 1,
+      daysOfWeek: [defaultWeekday],
+      dayOfMonth: null,
+      nthWeekday: null,
+      endType: 'never',
+      endDate: null,
+      endCount: null,
+      basis: 'fixed',
+    };
+    const merged: RecurrenceRule = { ...current, ...patch };
+    setRecurrence(merged);
+  };
+
+  const toggleCustomDayOfWeek = (day: number) => {
+    const currentDays = recurrence?.daysOfWeek || [defaultWeekday];
+    const exists = currentDays.includes(day);
+    let nextDays: number[];
+    if (exists && currentDays.length > 1) {
+      nextDays = currentDays.filter((d) => d !== day);
+    } else if (!exists) {
+      nextDays = [...currentDays, day].sort((a, b) => a - b);
+    } else {
+      nextDays = currentDays;
+    }
+    updateCustomRecurrence({ daysOfWeek: nextDays });
+  };
+
+  const performSaveWithScope = async (scope: RecurringMutationScope) => {
     if (!title.trim() || isSaving) return;
     setIsSaving(true);
     try {
-      await onSaveTaskDetails(task.id, task.status, {
-        title: title.trim(),
-        notes,
-        areaId: areaId || null,
-        status,
-        dueDate: dueDate || null,
-        dueTime: dueTime || null,
-        priority,
-        reminderAt: reminderAt || null,
-        position: Number(position) || 0,
-      });
+      await onSaveTaskDetails(
+        task,
+        {
+          title: title.trim(),
+          notes,
+          areaId: areaId || null,
+          status,
+          dueDate: dueDate || null,
+          dueTime: dueTime || null,
+          priority,
+          reminderAt: reminderAt || null,
+          position: Number(position) || 0,
+          recurrence: isSubtask ? null : recurrence,
+          seriesId: isSubtask ? null : task.seriesId,
+        },
+        scope
+      );
       onClose();
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || isSaving) return;
+    // When editing an existing recurring task, ask "This task only" or "This and all future tasks"
+    if (isExistingRecurringSeries && !confirmEditScopeOpen) {
+      setConfirmEditScopeOpen(true);
+      return;
+    }
+    await performSaveWithScope('this_and_future');
   };
 
   const handleAddSubtask = async (e: React.FormEvent) => {
@@ -126,7 +377,6 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     await onCreateSubtask({
       title: cleanSubTitle,
       notes: '',
-      // A subtask inherits its parent's area by default
       areaId: areaId || task.areaId || null,
       parentId: task.id,
       dueDate: subtaskDueDate || null,
@@ -165,15 +415,35 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     await onReorderSubtasks(reordered);
   };
 
-  const handleDeleteClick = async () => {
-    // Deleting a parent asks for confirmation and deletes its subtasks as well
-    if (!isSubtask && !confirmDeleteOpen) {
+  const handleDeleteInitiate = async () => {
+    if ((!isSubtask || isExistingRecurringSeries) && !confirmDeleteOpen) {
       setConfirmDeleteOpen(true);
       return;
     }
-    await onDeleteTask(task.id);
+    await onDeleteTask(task.id, 'this_only');
     onClose();
   };
+
+  const handleConfirmDeleteScope = async (scope: RecurringMutationScope) => {
+    await onDeleteTask(task.id, scope);
+    onClose();
+  };
+
+  const handleSkipClick = async () => {
+    await onSkipOccurrence(task);
+    onClose();
+  };
+
+  const nextPreviewDate = recurrence
+    ? getNextOccurrence(
+        {
+          recurrence,
+          dueDate: dueDate || todayStr,
+          completedOccurrences: task.completedOccurrences ?? 0,
+        },
+        todayStr
+      )
+    : null;
 
   return (
     <div
@@ -184,11 +454,10 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
         className="w-full sm:max-w-lg sm:h-full max-h-[92vh] sm:max-h-full bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-none sm:rounded-l-3xl border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile grab handle */}
         <div className="sm:hidden w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3" />
 
         {/* Sheet Header */}
-        <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="min-w-0">
             {parentTask ? (
               <button
@@ -206,20 +475,47 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close task details"
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {task.status === 'open' && (
+              <button
+                type="button"
+                onClick={() => onToggleStar(task)}
+                disabled={!isStarredToday && !canStarMore}
+                title={
+                  isStarredToday
+                    ? 'Remove from Top 3 for today'
+                    : canStarMore
+                    ? 'Star for Top 3 today'
+                    : 'Maximum 3 tasks starred for today'
+                }
+                className={`min-h-[40px] px-2.5 rounded-xl inline-flex items-center gap-1 text-xs font-medium transition-colors ${
+                  isStarredToday
+                    ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
+                    : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35'
+                }`}
+              >
+                <Star
+                  className={`w-4 h-4 ${isStarredToday ? 'fill-current' : ''}`}
+                />
+                <span>Top 3</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close task details"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Scrollable Content */}
+        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          <form id="task-detail-form" onSubmit={handleSave} className="space-y-4">
-            {/* Title & Status */}
+          <form id="task-detail-form" onSubmit={handleFormSubmit} className="space-y-4">
+            {/* Title */}
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                 Title
@@ -251,7 +547,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
 
             {/* Grid of Task Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* Area selector */}
+              {/* Area */}
               <div>
                 <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Area
@@ -270,7 +566,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                 </select>
               </div>
 
-              {/* Status selector */}
+              {/* Status */}
               <div>
                 <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Status
@@ -350,7 +646,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                 </select>
               </div>
 
-              {/* Reminder At (stored for future reminders module) */}
+              {/* Reminder At */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -374,9 +670,422 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                 />
               </div>
             </div>
+
+            {/* Repeat / Recurrence Control (Top-level tasks only) */}
+            {!isSubtask && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <Repeat className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                    Repeat
+                  </label>
+
+                  {task.recurrence && task.status === 'open' && (
+                    <button
+                      type="button"
+                      onClick={handleSkipClick}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                      Skip this occurrence
+                    </button>
+                  )}
+                </div>
+
+                {/* Preset Selector */}
+                <select
+                  value={preset}
+                  onChange={(e) =>
+                    applyPresetChange(e.target.value as RepeatPreset)
+                  }
+                  aria-label="Repeat preset"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  <option value="none">Does not repeat</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekdays">Weekdays (Mon–Fri)</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Every 2 weeks</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="yearly">Yearly</option>
+                  <option value="custom">Custom...</option>
+                </select>
+
+                {/* Plain-language Summary */}
+                {recurrence && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/50 text-xs text-sky-900 dark:text-sky-200 flex flex-col gap-0.5">
+                    <span className="font-semibold">
+                      {describeRecurrence(recurrence)}
+                    </span>
+                    {nextPreviewDate && (
+                      <span className="text-[11px] text-sky-700 dark:text-sky-400 tabular-nums">
+                        Next occurrence after completion: {nextPreviewDate}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Custom Recurrence Editor */}
+                {preset === 'custom' && recurrence && (
+                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-4 space-y-4">
+                    {/* Frequency & Interval */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Every (Interval)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={recurrence.interval}
+                          onChange={(e) =>
+                            updateCustomRecurrence({
+                              interval: Math.max(
+                                1,
+                                Number(e.target.value) || 1
+                              ),
+                            })
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Frequency
+                        </label>
+                        <select
+                          value={recurrence.frequency}
+                          onChange={(e) => {
+                            const freq = e.target.value as RecurrenceFrequency;
+                            if (freq === 'weekly') {
+                              updateCustomRecurrence({
+                                frequency: freq,
+                                daysOfWeek: recurrence.daysOfWeek?.length
+                                  ? recurrence.daysOfWeek
+                                  : [defaultWeekday],
+                                dayOfMonth: null,
+                                nthWeekday: null,
+                              });
+                            } else if (freq === 'monthly') {
+                              updateCustomRecurrence({
+                                frequency: freq,
+                                daysOfWeek: null,
+                                dayOfMonth:
+                                  recurrence.dayOfMonth ?? defaultDayOfMonth,
+                                nthWeekday: null,
+                              });
+                            } else {
+                              updateCustomRecurrence({
+                                frequency: freq,
+                                daysOfWeek: null,
+                                dayOfMonth:
+                                  freq === 'yearly' ? defaultDayOfMonth : null,
+                                nthWeekday: null,
+                              });
+                            }
+                          }}
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="daily">Days</option>
+                          <option value="weekly">Weeks</option>
+                          <option value="monthly">Months</option>
+                          <option value="yearly">Years</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Weekly Days of Week Selector */}
+                    {recurrence.frequency === 'weekly' && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                          On days of week
+                        </label>
+                        <div className="grid grid-cols-7 gap-1">
+                          {WEEKDAY_BUTTONS.map(({ day, short }) => {
+                            const active = (
+                              recurrence.daysOfWeek || [defaultWeekday]
+                            ).includes(day);
+                            return (
+                              <button
+                                key={day}
+                                type="button"
+                                onClick={() => toggleCustomDayOfWeek(day)}
+                                className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors ${
+                                  active
+                                    ? 'bg-slate-900 text-white dark:bg-sky-500 dark:text-slate-950'
+                                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Monthly Rule Selector: Day of month vs Nth weekday */}
+                    {recurrence.frequency === 'monthly' && (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMonthlyMode('dayOfMonth');
+                              updateCustomRecurrence({
+                                dayOfMonth:
+                                  recurrence.dayOfMonth ?? defaultDayOfMonth,
+                                nthWeekday: null,
+                              });
+                            }}
+                            className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium ${
+                              monthlyMode === 'dayOfMonth'
+                                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            Day of month
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMonthlyMode('nthWeekday');
+                              updateCustomRecurrence({
+                                dayOfMonth: null,
+                                nthWeekday: recurrence.nthWeekday || {
+                                  n: 1,
+                                  weekday: defaultWeekday,
+                                },
+                              });
+                            }}
+                            className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium ${
+                              monthlyMode === 'nthWeekday'
+                                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                                : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            Nth weekday (e.g., First Monday)
+                          </button>
+                        </div>
+
+                        {monthlyMode === 'dayOfMonth' ? (
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                              Day of month (1–31; shorter months fall on last day)
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={31}
+                              value={recurrence.dayOfMonth ?? defaultDayOfMonth}
+                              onChange={(e) =>
+                                updateCustomRecurrence({
+                                  dayOfMonth: Math.min(
+                                    31,
+                                    Math.max(1, Number(e.target.value) || 1)
+                                  ),
+                                  nthWeekday: null,
+                                })
+                              }
+                              className="w-28 min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <select
+                              value={recurrence.nthWeekday?.n ?? 1}
+                              onChange={(e) =>
+                                updateCustomRecurrence({
+                                  dayOfMonth: null,
+                                  nthWeekday: {
+                                    n: Number(e.target.value),
+                                    weekday:
+                                      recurrence.nthWeekday?.weekday ??
+                                      defaultWeekday,
+                                  },
+                                })
+                              }
+                              aria-label="Ordinal week"
+                              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                            >
+                              <option value={1}>First</option>
+                              <option value={2}>Second</option>
+                              <option value={3}>Third</option>
+                              <option value={4}>Fourth</option>
+                              <option value={-1}>Last</option>
+                            </select>
+
+                            <select
+                              value={
+                                recurrence.nthWeekday?.weekday ?? defaultWeekday
+                              }
+                              onChange={(e) =>
+                                updateCustomRecurrence({
+                                  dayOfMonth: null,
+                                  nthWeekday: {
+                                    n: recurrence.nthWeekday?.n ?? 1,
+                                    weekday: Number(e.target.value),
+                                  },
+                                })
+                              }
+                              aria-label="Weekday"
+                              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                            >
+                              <option value={0}>Sunday</option>
+                              <option value={1}>Monday</option>
+                              <option value={2}>Tuesday</option>
+                              <option value={3}>Wednesday</option>
+                              <option value={4}>Thursday</option>
+                              <option value={5}>Friday</option>
+                              <option value={6}>Saturday</option>
+                            </select>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Schedule Basis: Fixed vs After Completion */}
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Schedule basis
+                      </label>
+                      <select
+                        value={recurrence.basis}
+                        onChange={(e) =>
+                          updateCustomRecurrence({
+                            basis: e.target.value as RecurrenceBasis,
+                          })
+                        }
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="fixed">
+                          Fixed schedule (from original due date)
+                        </option>
+                        <option value="afterCompletion">
+                          After completion (count from completion date)
+                        </option>
+                      </select>
+                    </div>
+
+                    {/* End Condition: Never, On Date, After Count */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Ends
+                        </label>
+                        <select
+                          value={recurrence.endType}
+                          onChange={(e) => {
+                            const nextEnd = e.target.value as RecurrenceEndType;
+                            updateCustomRecurrence({
+                              endType: nextEnd,
+                              endDate:
+                                nextEnd === 'onDate'
+                                  ? recurrence.endDate || todayStr
+                                  : null,
+                              endCount:
+                                nextEnd === 'afterCount'
+                                  ? recurrence.endCount || 5
+                                  : null,
+                            });
+                          }}
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="never">Never</option>
+                          <option value="onDate">On date</option>
+                          <option value="afterCount">
+                            After number of occurrences
+                          </option>
+                        </select>
+                      </div>
+
+                      {recurrence.endType === 'onDate' && (
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                            End date
+                          </label>
+                          <input
+                            type="date"
+                            value={recurrence.endDate || todayStr}
+                            onChange={(e) =>
+                              updateCustomRecurrence({
+                                endDate: e.target.value || null,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+
+                      {recurrence.endType === 'afterCount' && (
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                            Occurrences
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000}
+                            value={recurrence.endCount ?? 5}
+                            onChange={(e) =>
+                              updateCustomRecurrence({
+                                endCount: Math.max(
+                                  1,
+                                  Number(e.target.value) || 1
+                                ),
+                              })
+                            }
+                            className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </form>
 
-          {/* Subtasks Section (Top-level tasks only — enforces 1 level of nesting) */}
+          {/* Edit Scope Prompt for Recurring Series */}
+          {confirmEditScopeOpen && (
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 p-4 space-y-3">
+              <div>
+                <h4 className="text-sm font-semibold text-sky-900 dark:text-sky-200">
+                  Update recurring task
+                </h4>
+                <p className="mt-0.5 text-xs text-sky-700 dark:text-sky-300">
+                  Do you want to apply these changes to this task only, or this and all future tasks in the series?
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmEditScopeOpen(false)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performSaveWithScope('this_only')}
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-100/50"
+                >
+                  This task only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performSaveWithScope('this_and_future')}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700"
+                >
+                  This and all future tasks
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Subtasks Section (Top-level tasks only) */}
           {!isSubtask && (
             <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between">
@@ -390,19 +1099,19 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                 )}
               </div>
 
-              {/* Progress bar when subtasks exist */}
               {progress && progress.total > 0 && (
                 <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-sky-600 dark:bg-sky-400 transition-all duration-200"
                     style={{
-                      width: `${Math.round((progress.done / progress.total) * 100)}%`,
+                      width: `${Math.round(
+                        (progress.done / progress.total) * 100
+                      )}%`,
                     }}
                   />
                 </div>
               )}
 
-              {/* Subtask List with Drag-to-Reorder */}
               {subtasks.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   No subtasks yet. Break this task down into smaller steps below.
@@ -446,7 +1155,9 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                                 : 'border-slate-300 dark:border-slate-600'
                             }`}
                           >
-                            {subDone && <Check className="w-3 h-3 stroke-[2.5]" />}
+                            {subDone && (
+                              <Check className="w-3 h-3 stroke-[2.5]" />
+                            )}
                           </span>
                         </button>
 
@@ -467,13 +1178,16 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                           {(sub.dueDate || sub.priority !== 'none') && (
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                               {sub.dueDate ? `Due ${sub.dueDate}` : ''}
-                              {sub.dueDate && sub.priority !== 'none' ? ' · ' : ''}
-                              {sub.priority !== 'none' ? `${sub.priority} priority` : ''}
+                              {sub.dueDate && sub.priority !== 'none'
+                                ? ' · '
+                                : ''}
+                              {sub.priority !== 'none'
+                                ? `${sub.priority} priority`
+                                : ''}
                             </div>
                           )}
                         </button>
 
-                        {/* Touch-accessible reorder buttons */}
                         <div className="flex items-center shrink-0">
                           <button
                             type="button"
@@ -524,7 +1238,9 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                     />
                     <select
                       value={subtaskPriority}
-                      onChange={(e) => setSubtaskPriority(e.target.value as TaskPriority)}
+                      onChange={(e) =>
+                        setSubtaskPriority(e.target.value as TaskPriority)
+                      }
                       aria-label="Subtask priority"
                       className="min-h-[38px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300"
                     >
@@ -547,37 +1263,73 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
             </div>
           )}
 
-          {/* Confirmation Banner when deleting a parent task */}
+          {/* Delete Confirmation Banner (Handles both Recurring Scope and Parent Subtask Cascade) */}
           {confirmDeleteOpen && (
             <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 p-4 space-y-3">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-rose-900 dark:text-rose-200">
-                    Delete task{subtasks.length > 0 ? ` and ${subtasks.length} subtask${subtasks.length === 1 ? '' : 's'}` : ''}?
+                    {isExistingRecurringSeries
+                      ? 'Delete recurring task?'
+                      : `Delete task${
+                          subtasks.length > 0
+                            ? ` and ${subtasks.length} subtask${
+                                subtasks.length === 1 ? '' : 's'
+                              }`
+                            : ''
+                        }?`}
                   </h4>
                   <p className="mt-0.5 text-xs text-rose-700 dark:text-rose-300">
-                    {subtasks.length > 0
+                    {isExistingRecurringSeries
+                      ? `Choose whether to delete only this occurrence (and advance to the next scheduled occurrence) or delete this and all future tasks in the series.${
+                          subtasks.length > 0
+                            ? ` All ${subtasks.length} subtasks will also be deleted.`
+                            : ''
+                        }`
+                      : subtasks.length > 0
                       ? `Deleting "${task.title}" will also permanently delete all ${subtasks.length} of its subtasks.`
                       : `Are you sure you want to permanently delete "${task.title}"?`}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-2">
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteOpen(false)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteClick}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                >
-                  Confirm Delete
-                </button>
+                {isExistingRecurringSeries ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmDeleteScope('this_only')}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/50"
+                    >
+                      This task only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleConfirmDeleteScope('this_and_future')
+                      }
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                    >
+                      This and all future tasks
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmDeleteScope('this_only')}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                  >
+                    Confirm Delete
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -587,7 +1339,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={handleDeleteClick}
+            onClick={handleDeleteInitiate}
             className="min-h-[44px] px-3.5 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Trash2 className="w-4 h-4" />

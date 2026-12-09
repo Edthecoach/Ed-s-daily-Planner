@@ -123,7 +123,7 @@
     },
     "Task": {
       "title": "Task",
-      "description": "A personal task or single-level subtask with scheduling, priority, and area assignment.",
+      "description": "A personal task or single-level subtask with scheduling, priority, area assignment, recurrence rules, and daily Top 3 focus starring.",
       "type": "object",
       "properties": {
         "id": {
@@ -199,6 +199,28 @@
         "position": {
           "type": "number",
           "description": "Numeric ordering index for manual sorting and drag-to-reorder."
+        },
+        "recurrence": {
+          "type": "object",
+          "description": "Optional recurrence rule object or null."
+        },
+        "seriesId": {
+          "type": "string",
+          "description": "Optional recurring series identifier or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedOccurrences": {
+          "type": "number",
+          "description": "Count of completed occurrences in a recurring series."
+        },
+        "starredDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD date string if starred as Top 3 for that day, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "createdAt": {
           "type": "string",

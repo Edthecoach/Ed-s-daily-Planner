@@ -23,10 +23,12 @@ import {
   setAreaArchived,
   signInWithGoogle,
   signOutUser,
+  skipRecurringOccurrence,
   subscribeToAreas,
   subscribeToAuth,
   subscribeToTasks,
   subscribeToUserSettings,
+  toggleTaskStarForToday,
   toggleTaskStatus,
   updateArea,
   updateTaskDetails,
@@ -36,8 +38,8 @@ import {
   Area,
   CreateAreaInput,
   CreateTaskInput,
+  RecurringMutationScope,
   Task,
-  TaskStatus,
   UpdateAreaInput,
   UpdateTaskDetailsInput,
   UserSettings,
@@ -163,9 +165,17 @@ function PlannerShell() {
   );
 
   const selectedTask = useMemo(
-    () => (selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) || null : null),
+    () =>
+      selectedTaskId ? tasks.find((t) => t.id === selectedTaskId) || null : null,
     [tasks, selectedTaskId]
   );
+
+  const canStarMore = useMemo(() => {
+    return (
+      tasks.filter((t) => t.status === 'open' && t.starredDate === todayStr)
+        .length < 3
+    );
+  }, [tasks, todayStr]);
 
   // Count open top-level tasks per area and for Today/Inbox
   const openTasksByArea = useMemo(() => {
@@ -201,7 +211,6 @@ function PlannerShell() {
     }
   };
 
-  // Loading state while verifying auth
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
@@ -212,7 +221,6 @@ function PlannerShell() {
     );
   }
 
-  // Unauthenticated Sign-In Screen
   if (!user) {
     return (
       <div className="min-h-screen flex flex-col justify-center items-center bg-slate-50 dark:bg-slate-950 px-4 py-12">
@@ -225,7 +233,7 @@ function PlannerShell() {
             Cadence Personal Planner
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-            A calm, focused personal workspace for your daily priorities, custom life areas, and subtasks.
+            A calm, focused personal workspace for your daily priorities, custom life areas, recurring habits, and subtasks.
           </p>
 
           <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs text-slate-500 dark:text-slate-400">
@@ -254,7 +262,6 @@ function PlannerShell() {
     );
   }
 
-  // Action Handlers calling plannerRepository
   const handleAddTaskToInbox = async (title: string) => {
     await createTask(user.uid, {
       title,
@@ -282,6 +289,10 @@ function PlannerShell() {
     await toggleTaskStatus(task, tasks, settings.autoCompleteParent);
   };
 
+  const handleToggleStar = async (task: Task) => {
+    await toggleTaskStarForToday(task, todayStr, tasks);
+  };
+
   const handleQuickAssign = async (
     taskId: string,
     areaId: string | null,
@@ -291,11 +302,15 @@ function PlannerShell() {
   };
 
   const handleSaveTaskDetails = async (
-    taskId: string,
-    currentStatus: TaskStatus,
-    input: UpdateTaskDetailsInput
+    task: Task,
+    input: UpdateTaskDetailsInput,
+    scope: RecurringMutationScope
   ) => {
-    await updateTaskDetails(taskId, currentStatus, input);
+    await updateTaskDetails(task, input, tasks, scope);
+  };
+
+  const handleSkipOccurrence = async (task: Task) => {
+    await skipRecurringOccurrence(task, tasks);
   };
 
   const handleCreateSubtask = async (input: CreateTaskInput) => {
@@ -306,8 +321,11 @@ function PlannerShell() {
     await reorderTasks(orderedSubtasks);
   };
 
-  const handleDeleteTask = async (taskId: string) => {
-    await deleteTaskWithSubtasks(taskId, tasks);
+  const handleDeleteTask = async (
+    taskId: string,
+    scope: RecurringMutationScope
+  ) => {
+    await deleteTaskWithSubtasks(taskId, tasks, scope);
   };
 
   const handleUpdateSettings = async (
@@ -343,7 +361,6 @@ function PlannerShell() {
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200/80 dark:border-slate-800 z-30">
-        {/* Brand Header */}
         <div className="px-5 h-16 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
           <button
             type="button"
@@ -367,7 +384,6 @@ function PlannerShell() {
           </button>
         </div>
 
-        {/* Navigation Links: Today and all Areas */}
         <nav className="flex-1 overflow-y-auto p-3 space-y-6">
           <div className="space-y-1">
             <button
@@ -418,7 +434,7 @@ function PlannerShell() {
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: area.color }}
                       />
                       <AreaIcon name={area.icon} className="w-4 h-4 shrink-0" />
@@ -436,7 +452,6 @@ function PlannerShell() {
           </div>
         </nav>
 
-        {/* Sidebar Footer: Settings & Install */}
         <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
           <PWAInstallButton />
           <button
@@ -454,7 +469,7 @@ function PlannerShell() {
         </div>
       </aside>
 
-      {/* Mobile Compact Header */}
+      {/* Mobile Header */}
       <header className="lg:hidden sticky top-0 z-30 h-13 px-4 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-4">
         <button
           type="button"
@@ -484,7 +499,7 @@ function PlannerShell() {
         </div>
       </header>
 
-      {/* Main Content Area */}
+      {/* Main Content */}
       <main className="flex-1 lg:pl-72">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 pt-6 sm:pt-8">
           {route.type === 'today' && (
@@ -496,6 +511,7 @@ function PlannerShell() {
               onToggleStatus={handleToggleTask}
               onSelectTask={(task) => setSelectedTaskId(task.id)}
               onQuickAssign={handleQuickAssign}
+              onToggleStar={handleToggleStar}
               onNavigateArea={(areaId) => setRoute({ type: 'area', areaId })}
             />
           )}
@@ -506,9 +522,12 @@ function PlannerShell() {
               tasks={tasks}
               areasMap={areasMap}
               todayStr={todayStr}
+              canStarMore={canStarMore}
               onAddTaskToArea={handleAddTaskToArea}
               onToggleStatus={handleToggleTask}
               onSelectTask={(task) => setSelectedTaskId(task.id)}
+              onQuickAssign={handleQuickAssign}
+              onToggleStar={handleToggleStar}
             />
           )}
 
@@ -543,7 +562,7 @@ function PlannerShell() {
         </div>
       </main>
 
-      {/* Floating "+" Quick Capture Button on Every Screen */}
+      {/* Floating "+" Quick Capture Button */}
       <button
         type="button"
         onClick={() => setQuickCaptureOpen(true)}
@@ -627,10 +646,14 @@ function PlannerShell() {
         task={selectedTask}
         allTasks={tasks}
         areas={areas}
+        todayStr={todayStr}
+        canStarMore={canStarMore}
         onClose={() => setSelectedTaskId(null)}
         onSelectTask={(t) => setSelectedTaskId(t.id)}
         onSaveTaskDetails={handleSaveTaskDetails}
         onToggleStatus={handleToggleTask}
+        onToggleStar={handleToggleStar}
+        onSkipOccurrence={handleSkipOccurrence}
         onCreateSubtask={handleCreateSubtask}
         onReorderSubtasks={handleReorderSubtasks}
         onDeleteTask={handleDeleteTask}

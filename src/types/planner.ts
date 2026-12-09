@@ -6,6 +6,29 @@ export type TaskPriority = 'none' | 'low' | 'medium' | 'high';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export type RecurrenceFrequency = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export type RecurrenceEndType = 'never' | 'onDate' | 'afterCount';
+
+export type RecurrenceBasis = 'fixed' | 'afterCompletion';
+
+export interface NthWeekdayRule {
+  n: number; // 1, 2, 3, 4, or -1 (last)
+  weekday: number; // 0 (Sunday) to 6 (Saturday)
+}
+
+export interface RecurrenceRule {
+  frequency: RecurrenceFrequency;
+  interval: number; // default 1
+  daysOfWeek: number[] | null; // for weekly, 0 to 6
+  dayOfMonth: number | null; // 1 to 31
+  nthWeekday: NthWeekdayRule | null; // e.g., { n: 1, weekday: 1 } for "first Monday"
+  endType: RecurrenceEndType;
+  endDate: string | null; // YYYY-MM-DD
+  endCount: number | null;
+  basis: RecurrenceBasis; // 'fixed' | 'afterCompletion'
+}
+
 export interface UserSettings {
   uid: string;
   autoCompleteParent: boolean;
@@ -41,6 +64,10 @@ export interface Task {
   priority: TaskPriority;
   reminderAt: string | null; // ISO string stored for future reminder service
   position: number;
+  recurrence: RecurrenceRule | null;
+  seriesId: string | null;
+  completedOccurrences?: number;
+  starredDate?: string | null; // YYYY-MM-DD when starred for Top 3 Today (resets daily)
   createdAt: Date | null;
   updatedAt: Date | null;
   completedAt: Date | null;
@@ -56,6 +83,10 @@ export interface CreateTaskInput {
   priority?: TaskPriority;
   reminderAt?: string | null;
   position?: number;
+  recurrence?: RecurrenceRule | null;
+  seriesId?: string | null;
+  completedOccurrences?: number;
+  starredDate?: string | null;
 }
 
 export interface UpdateTaskDetailsInput {
@@ -68,7 +99,11 @@ export interface UpdateTaskDetailsInput {
   priority: TaskPriority;
   reminderAt: string | null;
   position: number;
+  recurrence: RecurrenceRule | null;
+  seriesId: string | null;
 }
+
+export type RecurringMutationScope = 'this_only' | 'this_and_future';
 
 export interface CreateAreaInput {
   name: string;
@@ -87,11 +122,6 @@ export interface UpdateAreaInput {
   archived: boolean;
 }
 
-/**
- * Extension Registry Interfaces
- * Structured so future modules (Google Calendar sync, reminders, recurring tasks,
- * coaching, writing projects, fitness tracking) plug into AreaType without refactoring core planner state.
- */
 export interface AreaModuleDescriptor {
   type: AreaType;
   label: string;
