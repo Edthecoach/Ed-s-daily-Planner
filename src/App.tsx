@@ -18,6 +18,7 @@ import {
   createTask,
   deleteTaskWithSubtasks,
   ensureUserInitialized,
+  getDefaultUserSettings,
   quickAssignTask,
   reorderAreas,
   reorderTasks,
@@ -33,6 +34,8 @@ import {
   toggleTaskStatus,
   updateArea,
   updateTaskDetails,
+  updateUserDeviceTokens,
+  updateUserNotificationSettings,
   updateUserSettings,
 } from './services/plannerRepository';
 import {
@@ -46,6 +49,21 @@ import {
   syncAllEnabledCalendars,
   updateCalendarMappingsAndRules,
 } from './services/calendarRepository';
+import {
+  cancelPendingRemindersForTaskIds,
+  dismissReminder,
+  markReminderSentLocally,
+  recalculateAllOpenTaskReminders,
+  snoozeReminderOneHour,
+  subscribeToReminders,
+  syncCalendarEventReminders,
+  syncRemindersForTask,
+} from './services/reminderRepository';
+import {
+  enableNotificationsOnThisDevice,
+  sendTestNotification,
+  subscribeToForegroundFcmMessages,
+} from './services/notificationService';
 import {
   Area,
   CreateAreaInput,
@@ -62,11 +80,17 @@ import {
   CalendarMapping,
   CalendarSettings,
 } from './types/calendar';
+import {
+  InAppDueReminder,
+  NotificationPreferences,
+  ReminderRecord,
+} from './types/reminders';
 import { getTodayDateString } from './utils/plannerUtils';
 import {
   getEventLocalStartDate,
   getEventLocalStartTimeHHMM,
 } from './utils/calendarUtils';
+import { getBrowserTimezone } from './utils/reminderUtils';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AreaIcon } from './components/AreaIcon';
 import { TodayInboxView } from './components/TodayInboxView';
@@ -76,6 +100,8 @@ import { TaskDetailSheet } from './components/TaskDetailSheet';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { SettingsView } from './components/SettingsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { InAppReminderBanner } from './components/InAppReminderBanner';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 type ActiveRoute =
   | { type: 'today' }
@@ -89,16 +115,15 @@ function PlannerShell() {
   const [signInError, setSignInError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
 
-  const [settings, setSettings] = useState<UserSettings>({
-    uid: '',
-    autoCompleteParent: false,
-    seededAreas: false,
-    themeMode: 'system',
-    createdAt: null,
-    updatedAt: null,
-  });
+  const [settings, setSettings] = useState<UserSettings>(() =>
+    getDefaultUserSettings('')
+  );
   const [areas, setAreas] = useState<Area[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [reminders, setReminders] = useState<ReminderRecord[]>([]);
+  const [inAppReminders, setInAppReminders] = useState<InAppDueReminder[]>([]);
+  const [hasLoadedSettings, setHasLoadedSettings] = useState(false);
+  const [hasLoadedReminders, setHasLoadedReminders] = useState(false);
   const [isBootstrapping, setIsBootstrapping] = useState(false);
 
   // Google Calendar (read-only) state
@@ -114,6 +139,15 @@ function PlannerShell() {
 
   const calendarSettingsRef = useRef<CalendarSettings>(calendarSettings);
   const calendarEventsRef = useRef<CalendarEvent[]>(calendarEvents);
+  const tasksRef = useRef<Task[]>(tasks);
+  const remindersRef = useRef<ReminderRecord[]>(reminders);
+  const settingsRef = useRef<UserSettings>(settings);
+  const handledForegroundReminderIdsRef = useRef<Set<string>>(new Set());
+  const pendingUrlActionRef = useRef<{
+    taskId: string | null;
+    reminderId: string | null;
+    action: string | null;
+  } | null>(null);
   const isSyncingCalendarRef = useRef(false);
   const lastAutoSyncMsRef = useRef(0);
   const hasTriggeredInitialSyncRef = useRef(false);
@@ -126,11 +160,35 @@ function PlannerShell() {
     calendarEventsRef.current = calendarEvents;
   }, [calendarEvents]);
 
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  useEffect(() => {
+    remindersRef.current = reminders;
+  }, [reminders]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
   const [route, setRoute] = useState<ActiveRoute>({ type: 'today' });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
 
   const todayStr = getTodayDateString();
+
+  // Capture notification click deep-link parameters (?taskId=...&notifAction=...&reminderId=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const taskId = params.get('taskId');
+    const reminderId = params.get('reminderId');
+    const action = params.get('notifAction');
+    if (taskId || action) {
+      pendingUrlActionRef.current = { taskId, reminderId, action };
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
 
   // 1. Subscribe to Firebase Auth state
   useEffect(() => {
@@ -167,6 +225,10 @@ function PlannerShell() {
     if (!authReady || !uid) {
       setAreas([]);
       setTasks([]);
+      setReminders([]);
+      setInAppReminders([]);
+      setHasLoadedSettings(false);
+      setHasLoadedReminders(false);
       setCalendarSettings(getDefaultCalendarSettings(''));
       setCalendarEvents([]);
       setCalendarTokenExpired(false);
@@ -174,6 +236,7 @@ function PlannerShell() {
       setHasLoadedCalendarSettings(false);
       setHasLoadedCalendarEvents(false);
       hasTriggeredInitialSyncRef.current = false;
+      handledForegroundReminderIdsRef.current.clear();
       return;
     }
 
@@ -191,7 +254,10 @@ function PlannerShell() {
       });
 
     const unsubSettings = subscribeToUserSettings(uid, (nextSettings) => {
-      if (!cancelled) setSettings(nextSettings);
+      if (!cancelled) {
+        setSettings(nextSettings);
+        setHasLoadedSettings(true);
+      }
     });
 
     const unsubAreas = subscribeToAreas(uid, (nextAreas) => {
@@ -200,6 +266,13 @@ function PlannerShell() {
 
     const unsubTasks = subscribeToTasks(uid, (nextTasks) => {
       if (!cancelled) setTasks(nextTasks);
+    });
+
+    const unsubReminders = subscribeToReminders(uid, (nextReminders) => {
+      if (!cancelled) {
+        setReminders(nextReminders);
+        setHasLoadedReminders(true);
+      }
     });
 
     const unsubCalSettings = subscribeToCalendarSettings(uid, (nextCalSettings) => {
@@ -233,11 +306,260 @@ function PlannerShell() {
       unsubSettings();
       unsubAreas();
       unsubTasks();
+      unsubReminders();
       unsubCalSettings();
       unsubCalEvents();
       unsubTokenState();
     };
   }, [authReady, uid]);
+
+  // Keep user's local IANA timezone updated in Firestore (for DST-aware Cloud Function digests & quiet hours)
+  useEffect(() => {
+    if (!uid || !hasLoadedSettings || !settings.seededAreas) return;
+    const browserTz = getBrowserTimezone();
+    if (browserTz && settings.timezone !== browserTz) {
+      void updateUserNotificationSettings(uid, { timezone: browserTz });
+    }
+  }, [uid, hasLoadedSettings, settings.seededAreas, settings.timezone]);
+
+  // Keep calendar event reminders synchronized whenever events or calendar reminder preferences change
+  useEffect(() => {
+    if (!uid || !hasLoadedSettings || !hasLoadedReminders || !hasLoadedCalendarEvents) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void syncCalendarEventReminders(
+        uid,
+        calendarEventsRef.current,
+        remindersRef.current,
+        settingsRef.current
+      );
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [
+    uid,
+    hasLoadedSettings,
+    hasLoadedReminders,
+    hasLoadedCalendarEvents,
+    calendarEvents,
+    settings.calendarReminderMinutes,
+    settings.quietHoursEnabled,
+    settings.quietHoursStart,
+    settings.quietHoursEnd,
+    settings.quietHoursAllowHighPriority,
+  ]);
+
+  // Execute notification deep-links & actions (open task, complete, or snooze 1 hour)
+  const executeNotificationAction = useCallback(
+    async (payload: {
+      taskId?: string | null;
+      reminderId?: string | null;
+      action?: string | null;
+    }) => {
+      if (!uid) return;
+      const targetTask = payload.taskId
+        ? tasksRef.current.find((t) => t.id === payload.taskId) || null
+        : null;
+
+      if (payload.action === 'complete' && targetTask) {
+        if (targetTask.status === 'open') {
+          const toggleRes = await toggleTaskStatus(
+            targetTask,
+            tasksRef.current,
+            settingsRef.current.autoCompleteParent
+          );
+          if (toggleRes.completedTaskIds.length > 0) {
+            await cancelPendingRemindersForTaskIds(
+              toggleRes.completedTaskIds,
+              remindersRef.current
+            );
+          }
+          for (const spawned of toggleRes.createdRecurringTasks) {
+            await syncRemindersForTask(
+              uid,
+              spawned,
+              remindersRef.current,
+              settingsRef.current
+            );
+          }
+        }
+        return;
+      }
+
+      if (payload.action === 'snooze_1h') {
+        const matchedReminder = payload.reminderId
+          ? remindersRef.current.find((r) => r.id === payload.reminderId)
+          : null;
+        await snoozeReminderOneHour(uid, {
+          reminderId: matchedReminder?.id ?? null,
+          taskId: targetTask?.id ?? payload.taskId ?? null,
+          title:
+            targetTask?.title ||
+            matchedReminder?.title ||
+            'Snoozed reminder',
+          priority: targetTask?.priority || matchedReminder?.priority || 'none',
+        });
+        return;
+      }
+
+      if (payload.taskId) {
+        setSelectedTaskId(payload.taskId);
+      }
+    },
+    [uid]
+  );
+
+  // Process any pending URL deep-link action once tasks are loaded
+  useEffect(() => {
+    if (!uid || !pendingUrlActionRef.current || tasks.length === 0) return;
+    const pending = pendingUrlActionRef.current;
+    pendingUrlActionRef.current = null;
+    void executeNotificationAction(pending);
+  }, [uid, tasks, executeNotificationAction]);
+
+  // Listen for Service Worker postMessages (foreground push routing & notification action clicks)
+  useEffect(() => {
+    if (!uid) return;
+
+    const pushBannerItem = (item: InAppDueReminder) => {
+      setInAppReminders((prev) => {
+        if (prev.some((existing) => existing.id === item.id)) return prev;
+        return [item, ...prev].slice(0, 5);
+      });
+    };
+
+    const handleServiceWorkerMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'CADENCE_FOREGROUND_PUSH') {
+        const data = msg.payload?.data || {};
+        const reminderId = data.reminderId || null;
+        if (reminderId) {
+          handledForegroundReminderIdsRef.current.add(reminderId);
+        }
+        pushBannerItem({
+          id: reminderId || `push_${Date.now()}`,
+          reminderId,
+          taskId: data.taskId || null,
+          calendarEventId: data.calendarEventId || null,
+          sourceType:
+            data.sourceType === 'calendar_event'
+              ? 'calendar_event'
+              : data.sourceType === 'digest'
+              ? 'digest'
+              : 'task',
+          title: msg.payload?.title || 'Reminder',
+          body: msg.payload?.body || '',
+          priority: data.priority || 'none',
+          receivedAt: Date.now(),
+        });
+      } else if (msg.type === 'CADENCE_NOTIFICATION_ACTION') {
+        void executeNotificationAction({
+          taskId: msg.taskId || null,
+          reminderId: msg.reminderId || null,
+          action: msg.action || null,
+        });
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener(
+        'message',
+        handleServiceWorkerMessage
+      );
+    }
+
+    let unsubFcm = () => {};
+    void subscribeToForegroundFcmMessages((payload) => {
+      const data = payload.data || {};
+      const reminderId = data.reminderId || null;
+      if (reminderId) {
+        handledForegroundReminderIdsRef.current.add(reminderId);
+      }
+      pushBannerItem({
+        id: reminderId || `fcm_${Date.now()}`,
+        reminderId,
+        taskId: data.taskId || null,
+        calendarEventId: data.calendarEventId || null,
+        sourceType:
+          data.sourceType === 'calendar_event'
+            ? 'calendar_event'
+            : data.sourceType === 'digest'
+            ? 'digest'
+            : 'task',
+        title: payload.notification?.title || data.title || 'Cadence reminder',
+        body: payload.notification?.body || data.body || '',
+        priority: (data.priority as InAppDueReminder['priority']) || 'none',
+        receivedAt: Date.now(),
+      });
+    }).then((unsub) => {
+      unsubFcm = unsub;
+    });
+
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener(
+          'message',
+          handleServiceWorkerMessage
+        );
+      }
+      unsubFcm();
+    };
+  }, [uid, executeNotificationAction]);
+
+  // Foreground due-reminder watcher: shows in-app banner instead of system notification when app is open
+  useEffect(() => {
+    if (!uid || !hasLoadedReminders) return;
+
+    const checkDueRemindersInForeground = () => {
+      if (document.visibilityState !== 'visible') return;
+      const nowMs = Date.now();
+      const staleCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+
+      const duePending = remindersRef.current.filter(
+        (r) =>
+          r.status === 'pending' &&
+          r.remindAt.getTime() <= nowMs &&
+          r.remindAt.getTime() >= staleCutoffMs &&
+          !handledForegroundReminderIdsRef.current.has(r.id)
+      );
+
+      if (duePending.length === 0) return;
+
+      for (const rem of duePending) {
+        handledForegroundReminderIdsRef.current.add(rem.id);
+        void markReminderSentLocally(rem.id);
+
+        setInAppReminders((prev) => {
+          if (prev.some((existing) => existing.reminderId === rem.id)) {
+            return prev;
+          }
+          return [
+            {
+              id: rem.id,
+              reminderId: rem.id,
+              taskId: rem.taskId,
+              calendarEventId: rem.calendarEventId,
+              sourceType: rem.sourceType,
+              title: rem.title || 'Reminder',
+              body:
+                rem.sourceType === 'calendar_event'
+                  ? 'Upcoming calendar event'
+                  : 'Due now',
+              priority: rem.priority,
+              receivedAt: nowMs,
+            },
+            ...prev,
+          ].slice(0, 5);
+        });
+      }
+    };
+
+    checkDueRemindersInForeground();
+    const intervalId = window.setInterval(checkDueRemindersInForeground, 15_000);
+    return () => window.clearInterval(intervalId);
+  }, [uid, hasLoadedReminders, reminders]);
 
   // Core Calendar Sync Runner
   const runCalendarSync = useCallback(
@@ -488,7 +810,16 @@ function PlannerShell() {
   };
 
   const handleToggleTask = async (task: Task) => {
-    await toggleTaskStatus(task, tasks, settings.autoCompleteParent);
+    const res = await toggleTaskStatus(task, tasks, settings.autoCompleteParent);
+    if (res.completedTaskIds.length > 0) {
+      await cancelPendingRemindersForTaskIds(res.completedTaskIds, reminders);
+    }
+    for (const reopened of res.reopenedTasks) {
+      await syncRemindersForTask(user.uid, reopened, reminders, settings);
+    }
+    for (const spawned of res.createdRecurringTasks) {
+      await syncRemindersForTask(user.uid, spawned, reminders, settings);
+    }
   };
 
   const handleToggleStar = async (task: Task) => {
@@ -501,6 +832,15 @@ function PlannerShell() {
     dueDate: string | null
   ) => {
     await quickAssignTask(taskId, areaId, dueDate);
+    const existingTask = tasks.find((t) => t.id === taskId);
+    if (existingTask && (existingTask.reminderRules?.length ?? 0) > 0) {
+      await syncRemindersForTask(
+        user.uid,
+        { ...existingTask, areaId, dueDate },
+        reminders,
+        settings
+      );
+    }
   };
 
   const handleSaveTaskDetails = async (
@@ -508,11 +848,20 @@ function PlannerShell() {
     input: UpdateTaskDetailsInput,
     scope: RecurringMutationScope
   ) => {
-    await updateTaskDetails(task, input, tasks, scope);
+    const updatedList = await updateTaskDetails(task, input, tasks, scope);
+    for (const updated of updatedList) {
+      await syncRemindersForTask(user.uid, updated, reminders, settings);
+    }
   };
 
   const handleSkipOccurrence = async (task: Task) => {
-    await skipRecurringOccurrence(task, tasks);
+    const res = await skipRecurringOccurrence(task, tasks);
+    if (res.deletedTaskIds.length > 0) {
+      await cancelPendingRemindersForTaskIds(res.deletedTaskIds, reminders);
+    }
+    if (res.updatedTask) {
+      await syncRemindersForTask(user.uid, res.updatedTask, reminders, settings);
+    }
   };
 
   const handleCreateSubtask = async (input: CreateTaskInput) => {
@@ -527,13 +876,134 @@ function PlannerShell() {
     taskId: string,
     scope: RecurringMutationScope
   ) => {
-    await deleteTaskWithSubtasks(taskId, tasks, scope);
+    const res = await deleteTaskWithSubtasks(taskId, tasks, scope);
+    if (res.deletedTaskIds.length > 0) {
+      await cancelPendingRemindersForTaskIds(res.deletedTaskIds, reminders);
+    }
+    for (const spawned of res.createdRecurringTasks) {
+      await syncRemindersForTask(user.uid, spawned, reminders, settings);
+    }
   };
 
   const handleUpdateSettings = async (
     updates: Partial<Pick<UserSettings, 'autoCompleteParent' | 'themeMode'>>
   ) => {
     await updateUserSettings(user.uid, updates);
+  };
+
+  const handleUpdateNotificationSettings = async (
+    updates: Partial<
+      Pick<
+        NotificationPreferences,
+        | 'defaultReminderTime'
+        | 'timezone'
+        | 'morningDigestEnabled'
+        | 'morningDigestTime'
+        | 'overdueNudgeEnabled'
+        | 'overdueNudgeTime'
+        | 'calendarReminderMinutes'
+        | 'quietHoursEnabled'
+        | 'quietHoursStart'
+        | 'quietHoursEnd'
+        | 'quietHoursAllowHighPriority'
+      >
+    >
+  ) => {
+    await updateUserNotificationSettings(user.uid, updates);
+    const mergedPrefs: NotificationPreferences = {
+      ...settings,
+      ...updates,
+    };
+
+    const timingChanged =
+      updates.defaultReminderTime !== undefined ||
+      updates.quietHoursEnabled !== undefined ||
+      updates.quietHoursStart !== undefined ||
+      updates.quietHoursEnd !== undefined ||
+      updates.quietHoursAllowHighPriority !== undefined;
+
+    if (timingChanged) {
+      await recalculateAllOpenTaskReminders(
+        user.uid,
+        tasks,
+        reminders,
+        mergedPrefs
+      );
+    }
+
+    if (updates.calendarReminderMinutes !== undefined || timingChanged) {
+      await syncCalendarEventReminders(
+        user.uid,
+        calendarEvents,
+        reminders,
+        mergedPrefs
+      );
+    }
+  };
+
+  const handleEnableNotificationsOnDevice = async (customLabel?: string) => {
+    const result = await enableNotificationsOnThisDevice(
+      settings.deviceTokens,
+      customLabel
+    );
+    if (result.updatedTokens) {
+      await updateUserDeviceTokens(
+        user.uid,
+        result.updatedTokens,
+        result.timezone
+      );
+    } else if (result.granted) {
+      await updateUserNotificationSettings(user.uid, {
+        timezone: result.timezone,
+      });
+    }
+    return result;
+  };
+
+  const handleRemoveDeviceToken = async (deviceId: string) => {
+    const remaining = settings.deviceTokens.filter((d) => d.id !== deviceId);
+    await updateUserDeviceTokens(user.uid, remaining, settings.timezone);
+  };
+
+  const handleSendTestNotification = async () => {
+    return sendTestNotification();
+  };
+
+  const handleBannerOpenTask = (item: InAppDueReminder) => {
+    setInAppReminders((prev) => prev.filter((r) => r.id !== item.id));
+    if (item.taskId) {
+      setSelectedTaskId(item.taskId);
+    }
+  };
+
+  const handleBannerComplete = async (item: InAppDueReminder) => {
+    setInAppReminders((prev) => prev.filter((r) => r.id !== item.id));
+    if (item.taskId) {
+      const target = tasks.find((t) => t.id === item.taskId);
+      if (target && target.status === 'open') {
+        await handleToggleTask(target);
+      }
+    }
+    if (item.reminderId) {
+      await dismissReminder(item.reminderId);
+    }
+  };
+
+  const handleBannerSnooze = async (item: InAppDueReminder) => {
+    setInAppReminders((prev) => prev.filter((r) => r.id !== item.id));
+    await snoozeReminderOneHour(user.uid, {
+      reminderId: item.reminderId,
+      taskId: item.taskId,
+      title: item.title,
+      priority: item.priority,
+    });
+  };
+
+  const handleBannerDismiss = async (item: InAppDueReminder) => {
+    setInAppReminders((prev) => prev.filter((r) => r.id !== item.id));
+    if (item.reminderId) {
+      await dismissReminder(item.reminderId);
+    }
   };
 
   const handleCreateArea = async (input: CreateAreaInput) => {
@@ -810,6 +1280,7 @@ function PlannerShell() {
       {/* Main Content */}
       <main className="flex-1 lg:pl-72">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 pt-6 sm:pt-8">
+          <OfflineIndicator />
           {route.type === 'today' && (
             <TodayInboxView
               tasks={tasks}
@@ -902,6 +1373,10 @@ function PlannerShell() {
               onSyncCalendarNow={handleSyncCalendarNow}
               onUpdateCalendarConfig={handleUpdateCalendarConfig}
               onUpdateSettings={handleUpdateSettings}
+              onUpdateNotificationSettings={handleUpdateNotificationSettings}
+              onEnableNotificationsOnDevice={handleEnableNotificationsOnDevice}
+              onRemoveDeviceToken={handleRemoveDeviceToken}
+              onSendTestNotification={handleSendTestNotification}
               onCreateArea={handleCreateArea}
               onUpdateArea={handleUpdateArea}
               onToggleArchiveArea={handleToggleArchiveArea}
@@ -1006,6 +1481,15 @@ function PlannerShell() {
         onCaptureToInbox={handleAddTaskToInbox}
       />
 
+      {/* In-App Due Reminder Banners (shown instead of system push while app is open) */}
+      <InAppReminderBanner
+        items={inAppReminders}
+        onOpenTask={handleBannerOpenTask}
+        onComplete={handleBannerComplete}
+        onSnoozeOneHour={handleBannerSnooze}
+        onDismiss={handleBannerDismiss}
+      />
+
       {/* Task Detail Sheet */}
       <TaskDetailSheet
         task={selectedTask}
@@ -1013,6 +1497,7 @@ function PlannerShell() {
         areas={areas}
         todayStr={todayStr}
         canStarMore={canStarMore}
+        notificationPrefs={settings}
         onClose={() => setSelectedTaskId(null)}
         onSelectTask={(t) => setSelectedTaskId(t.id)}
         onSaveTaskDetails={handleSaveTaskDetails}

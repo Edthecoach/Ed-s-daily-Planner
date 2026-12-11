@@ -2,7 +2,7 @@
   "entities": {
     "UserSettings": {
       "title": "UserSettings",
-      "description": "Per-user preferences and initialization state for the personal planner.",
+      "description": "Per-user preferences, initialization state, notification settings, quiet hours, daily digest config, and FCM device push tokens.",
       "type": "object",
       "properties": {
         "uid": {
@@ -24,6 +24,85 @@
           "type": "string",
           "description": "UI color theme preference.",
           "enum": ["system", "light", "dark"]
+        },
+        "defaultReminderTime": {
+          "type": "string",
+          "description": "Default HH:MM reminder time for tasks with a date but no due time (default 08:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "User IANA timezone string for DST-safe reminder and digest scheduling.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "morningDigestEnabled": {
+          "type": "boolean",
+          "description": "Whether the daily morning summary notification is enabled."
+        },
+        "morningDigestTime": {
+          "type": "string",
+          "description": "HH:MM local time for morning digest notification (default 07:30).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastMorningDigestDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent morning digest (for Cloud Function idempotency), or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "overdueNudgeEnabled": {
+          "type": "boolean",
+          "description": "Whether the daily overdue tasks nudge notification is enabled."
+        },
+        "overdueNudgeTime": {
+          "type": "string",
+          "description": "HH:MM local time for overdue nudge notification (default 17:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastOverdueNudgeDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent overdue nudge (for Cloud Function idempotency), or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "calendarReminderMinutes": {
+          "type": "number",
+          "description": "Minutes before timed Google Calendar events to remind (0=Off, 10, 30, 60)."
+        },
+        "quietHoursEnabled": {
+          "type": "boolean",
+          "description": "Whether quiet hours hold non-urgent reminders until quiet hours end."
+        },
+        "quietHoursStart": {
+          "type": "string",
+          "description": "HH:MM start of quiet hours (default 22:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "quietHoursEnd": {
+          "type": "string",
+          "description": "HH:MM end of quiet hours (default 06:30).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "quietHoursAllowHighPriority": {
+          "type": "boolean",
+          "description": "When true, high-priority task reminders break through quiet hours."
+        },
+        "deviceTokens": {
+          "type": "array",
+          "description": "Registered FCM Web Push device tokens with device label and last-seen timestamp (max 20)."
         },
         "createdAt": {
           "type": "string",
@@ -214,6 +293,124 @@
         "updatedAt"
       ]
     },
+    "Reminder": {
+      "title": "Reminder",
+      "description": "Scheduled push/in-app reminder for a task or timed calendar event stored with a UTC timestamp and delivery state.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique reminder document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns this reminder.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Whether the reminder belongs to a task or a synced calendar event.",
+          "enum": ["task", "calendar_event"]
+        },
+        "taskId": {
+          "type": "string",
+          "description": "Referenced task ID, or null for calendar event reminders.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "calendarEventId": {
+          "type": "string",
+          "description": "Referenced calendar event ID, or null for task reminders.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seriesId": {
+          "type": "string",
+          "description": "Optional recurring task series tie-in identifier, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ruleId": {
+          "type": "string",
+          "description": "Identifier linking back to the task reminder rule or calendar lead rule.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "preset": {
+          "type": "string",
+          "description": "Reminder offset preset.",
+          "enum": ["at_time", "10m_before", "30m_before", "1h_before", "1d_before", "custom"]
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title shown in push notification or in-app banner.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority used for quiet-hours high-priority override.",
+          "enum": ["none", "low", "medium", "high"]
+        },
+        "remindAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC Firestore Timestamp when the reminder should fire."
+        },
+        "status": {
+          "type": "string",
+          "description": "Delivery lifecycle status of the reminder.",
+          "enum": ["pending", "sent", "dismissed"]
+        },
+        "sentAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reminder was delivered, or null."
+        },
+        "dispatchLockId": {
+          "type": "string",
+          "description": "Idempotency lock token set transactionally by Cloud Function, or null.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reminder was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reminder was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "sourceType",
+        "taskId",
+        "calendarEventId",
+        "seriesId",
+        "ruleId",
+        "preset",
+        "title",
+        "priority",
+        "remindAt",
+        "status",
+        "sentAt",
+        "dispatchLockId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "Area": {
       "title": "Area",
       "description": "A customizable life or work area that groups tasks and modules.",
@@ -292,7 +489,7 @@
     },
     "Task": {
       "title": "Task",
-      "description": "A personal task or single-level subtask with scheduling, priority, area assignment, recurrence rules, and daily Top 3 focus starring.",
+      "description": "A personal task or single-level subtask with scheduling, priority, area assignment, recurrence rules, reminder rules, and daily Top 3 focus starring.",
       "type": "object",
       "properties": {
         "id": {
@@ -361,9 +558,13 @@
         },
         "reminderAt": {
           "type": "string",
-          "description": "Optional ISO reminder datetime string (stored for future reminder module) or null.",
+          "description": "Optional primary ISO reminder datetime string or null.",
           "minLength": 1,
           "maxLength": 64
+        },
+        "reminderRules": {
+          "type": "array",
+          "description": "Configured reminder rules for this task (supports multiple reminders and recurrence cloning, max 10)."
         },
         "position": {
           "type": "number",
@@ -431,7 +632,7 @@
       "schema": {
         "$ref": "#/entities/UserSettings"
       },
-      "description": "Per-user settings and area seeding flag keyed by Firebase Auth UID."
+      "description": "Per-user settings, area seeding flag, notification preferences, quiet hours, digests, and FCM device push tokens keyed by Firebase Auth UID."
     },
     "/calendarSettings/{userId}": {
       "schema": {
@@ -444,6 +645,12 @@
         "$ref": "#/entities/CalendarEvent"
       },
       "description": "Read-only Google Calendar event instances synced per user."
+    },
+    "/reminders/{reminderId}": {
+      "schema": {
+        "$ref": "#/entities/Reminder"
+      },
+      "description": "Scheduled push and in-app reminders for tasks and timed Google Calendar events."
     },
     "/areas/{areaId}": {
       "schema": {

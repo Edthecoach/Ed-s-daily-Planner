@@ -47,6 +47,17 @@ import {
   shiftReminderWithOffset,
   toLocalDateString,
 } from '../utils/recurrence';
+import {
+  CalendarReminderLeadMinutes,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  DeviceTokenEntry,
+  NotificationPreferences,
+} from '../types/reminders';
+import {
+  getBrowserTimezone,
+  sanitizeTaskReminderRules,
+  shiftTaskReminderRulesForNextOccurrence,
+} from '../utils/reminderUtils';
 
 // Validation Constants Synchronized with firebase-blueprint.json & firestore.rules
 export const VALIDATION_LIMITS = {
@@ -252,6 +263,21 @@ export async function ensureUserInitialized(uid: string): Promise<void> {
         autoCompleteParent: false,
         seededAreas: true,
         themeMode: 'system',
+        defaultReminderTime: DEFAULT_NOTIFICATION_PREFERENCES.defaultReminderTime,
+        timezone: getBrowserTimezone(),
+        morningDigestEnabled: DEFAULT_NOTIFICATION_PREFERENCES.morningDigestEnabled,
+        morningDigestTime: DEFAULT_NOTIFICATION_PREFERENCES.morningDigestTime,
+        lastMorningDigestDate: null,
+        overdueNudgeEnabled: DEFAULT_NOTIFICATION_PREFERENCES.overdueNudgeEnabled,
+        overdueNudgeTime: DEFAULT_NOTIFICATION_PREFERENCES.overdueNudgeTime,
+        lastOverdueNudgeDate: null,
+        calendarReminderMinutes: DEFAULT_NOTIFICATION_PREFERENCES.calendarReminderMinutes,
+        quietHoursEnabled: DEFAULT_NOTIFICATION_PREFERENCES.quietHoursEnabled,
+        quietHoursStart: DEFAULT_NOTIFICATION_PREFERENCES.quietHoursStart,
+        quietHoursEnd: DEFAULT_NOTIFICATION_PREFERENCES.quietHoursEnd,
+        quietHoursAllowHighPriority:
+          DEFAULT_NOTIFICATION_PREFERENCES.quietHoursAllowHighPriority,
+        deviceTokens: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -269,6 +295,43 @@ export async function ensureUserInitialized(uid: string): Promise<void> {
   }
 }
 
+function sanitizeDeviceTokens(raw: unknown): DeviceTokenEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .slice(0, 20)
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id ? item.id : `dev_${idx}`,
+      token: typeof item.token === 'string' ? item.token : '',
+      label: typeof item.label === 'string' && item.label ? item.label : 'Device',
+      platform: typeof item.platform === 'string' ? item.platform : 'web',
+      lastSeenAt:
+        typeof item.lastSeenAt === 'string'
+          ? item.lastSeenAt
+          : new Date().toISOString(),
+    }))
+    .filter((entry) => entry.token.length > 0);
+}
+
+function sanitizeCalendarReminderMinutes(val: unknown): CalendarReminderLeadMinutes {
+  const num = Number(val);
+  if (num === 10 || num === 30 || num === 60) return num;
+  return 0;
+}
+
+export function getDefaultUserSettings(uid: string): UserSettings {
+  return {
+    uid,
+    autoCompleteParent: false,
+    seededAreas: false,
+    themeMode: 'system',
+    ...DEFAULT_NOTIFICATION_PREFERENCES,
+    timezone: getBrowserTimezone(),
+    createdAt: null,
+    updatedAt: null,
+  };
+}
+
 export function subscribeToUserSettings(
   uid: string,
   onData: (settings: UserSettings) => void
@@ -280,14 +343,7 @@ export function subscribeToUserSettings(
     ref,
     (snap) => {
       if (!snap.exists()) {
-        onData({
-          uid,
-          autoCompleteParent: false,
-          seededAreas: false,
-          themeMode: 'system',
-          createdAt: null,
-          updatedAt: null,
-        });
+        onData(getDefaultUserSettings(uid));
         return;
       }
       const data = snap.data();
@@ -296,6 +352,41 @@ export function subscribeToUserSettings(
         autoCompleteParent: Boolean(data.autoCompleteParent),
         seededAreas: Boolean(data.seededAreas),
         themeMode: (data.themeMode as ThemeMode) || 'system',
+        defaultReminderTime:
+          sanitizeTime(data.defaultReminderTime) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.defaultReminderTime,
+        timezone:
+          typeof data.timezone === 'string' && data.timezone.trim()
+            ? data.timezone.trim()
+            : getBrowserTimezone(),
+        morningDigestEnabled: Boolean(data.morningDigestEnabled),
+        morningDigestTime:
+          sanitizeTime(data.morningDigestTime) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.morningDigestTime,
+        lastMorningDigestDate: sanitizeDate(data.lastMorningDigestDate),
+        overdueNudgeEnabled: Boolean(data.overdueNudgeEnabled),
+        overdueNudgeTime:
+          sanitizeTime(data.overdueNudgeTime) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.overdueNudgeTime,
+        lastOverdueNudgeDate: sanitizeDate(data.lastOverdueNudgeDate),
+        calendarReminderMinutes: sanitizeCalendarReminderMinutes(
+          data.calendarReminderMinutes
+        ),
+        quietHoursEnabled:
+          typeof data.quietHoursEnabled === 'boolean'
+            ? data.quietHoursEnabled
+            : DEFAULT_NOTIFICATION_PREFERENCES.quietHoursEnabled,
+        quietHoursStart:
+          sanitizeTime(data.quietHoursStart) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.quietHoursStart,
+        quietHoursEnd:
+          sanitizeTime(data.quietHoursEnd) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.quietHoursEnd,
+        quietHoursAllowHighPriority:
+          typeof data.quietHoursAllowHighPriority === 'boolean'
+            ? data.quietHoursAllowHighPriority
+            : DEFAULT_NOTIFICATION_PREFERENCES.quietHoursAllowHighPriority,
+        deviceTokens: sanitizeDeviceTokens(data.deviceTokens),
         createdAt: toDateOrNull(data.createdAt),
         updatedAt: toDateOrNull(data.updatedAt),
       });
@@ -315,6 +406,96 @@ export async function updateUserSettings(
   try {
     await updateDoc(ref, {
       ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserNotificationSettings(
+  uid: string,
+  updates: Partial<
+    Pick<
+      NotificationPreferences,
+      | 'defaultReminderTime'
+      | 'timezone'
+      | 'morningDigestEnabled'
+      | 'morningDigestTime'
+      | 'overdueNudgeEnabled'
+      | 'overdueNudgeTime'
+      | 'calendarReminderMinutes'
+      | 'quietHoursEnabled'
+      | 'quietHoursStart'
+      | 'quietHoursEnd'
+      | 'quietHoursAllowHighPriority'
+    >
+  >
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.defaultReminderTime !== undefined) {
+    payload.defaultReminderTime =
+      sanitizeTime(updates.defaultReminderTime) || '08:00';
+  }
+  if (updates.timezone !== undefined) {
+    payload.timezone = updates.timezone.trim().slice(0, 80) || 'UTC';
+  }
+  if (updates.morningDigestEnabled !== undefined) {
+    payload.morningDigestEnabled = Boolean(updates.morningDigestEnabled);
+  }
+  if (updates.morningDigestTime !== undefined) {
+    payload.morningDigestTime =
+      sanitizeTime(updates.morningDigestTime) || '07:30';
+  }
+  if (updates.overdueNudgeEnabled !== undefined) {
+    payload.overdueNudgeEnabled = Boolean(updates.overdueNudgeEnabled);
+  }
+  if (updates.overdueNudgeTime !== undefined) {
+    payload.overdueNudgeTime = sanitizeTime(updates.overdueNudgeTime) || '17:00';
+  }
+  if (updates.calendarReminderMinutes !== undefined) {
+    payload.calendarReminderMinutes = sanitizeCalendarReminderMinutes(
+      updates.calendarReminderMinutes
+    );
+  }
+  if (updates.quietHoursEnabled !== undefined) {
+    payload.quietHoursEnabled = Boolean(updates.quietHoursEnabled);
+  }
+  if (updates.quietHoursStart !== undefined) {
+    payload.quietHoursStart = sanitizeTime(updates.quietHoursStart) || '22:00';
+  }
+  if (updates.quietHoursEnd !== undefined) {
+    payload.quietHoursEnd = sanitizeTime(updates.quietHoursEnd) || '06:30';
+  }
+  if (updates.quietHoursAllowHighPriority !== undefined) {
+    payload.quietHoursAllowHighPriority = Boolean(
+      updates.quietHoursAllowHighPriority
+    );
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserDeviceTokens(
+  uid: string,
+  deviceTokens: DeviceTokenEntry[],
+  timezone?: string
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  try {
+    await updateDoc(ref, {
+      deviceTokens: sanitizeDeviceTokens(deviceTokens),
+      timezone: (timezone || getBrowserTimezone()).slice(0, 80),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -469,6 +650,7 @@ export function subscribeToTasks(
           dueTime: d.dueTime ?? null,
           priority: (d.priority as TaskPriority) || 'none',
           reminderAt: d.reminderAt ?? null,
+          reminderRules: sanitizeTaskReminderRules(d.reminderRules),
           position: Number(d.position ?? 0),
           recurrence: sanitizeRecurrenceRule(d.recurrence),
           seriesId: d.seriesId ?? null,
@@ -500,6 +682,7 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
   const seriesId = cleanRecurrence
     ? input.seriesId || generateSafeId('series')
     : input.seriesId ?? null;
+  const cleanReminderRules = sanitizeTaskReminderRules(input.reminderRules);
 
   try {
     await setDoc(doc(db, 'tasks', taskId), {
@@ -516,6 +699,7 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
       reminderAt: input.reminderAt
         ? input.reminderAt.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
         : null,
+      reminderRules: cleanReminderRules,
       position: typeof input.position === 'number' ? input.position : Date.now(),
       recurrence: cleanRecurrence,
       seriesId,
@@ -532,7 +716,8 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
 }
 
 /**
- * Helper that appends the next recurring occurrence and its reset subtasks into an active WriteBatch.
+ * Helper that appends the next recurring occurrence and its reset subtasks into an active WriteBatch,
+ * returning the newly constructed Task object so callers can immediately schedule matching reminders.
  */
 function appendNextRecurringOccurrenceToBatch(
   batch: ReturnType<typeof writeBatch>,
@@ -540,7 +725,7 @@ function appendNextRecurringOccurrenceToBatch(
   allTasks: Task[],
   nextDueDate: string,
   nextCompletedOccurrences: number
-): void {
+): Task {
   const nextTaskId = generateSafeId('task');
   const seriesId = completedOrSkippedTask.seriesId || generateSafeId('series');
   const shiftedReminder = shiftReminderWithOffset(
@@ -548,6 +733,14 @@ function appendNextRecurringOccurrenceToBatch(
     completedOrSkippedTask.dueDate,
     nextDueDate
   );
+  const nextReminderRules = shiftTaskReminderRulesForNextOccurrence(
+    completedOrSkippedTask.reminderRules,
+    completedOrSkippedTask.dueDate,
+    nextDueDate
+  );
+  const cleanDueDate = sanitizeDate(nextDueDate);
+  const cleanDueTime = sanitizeTime(completedOrSkippedTask.dueTime);
+  const cleanRecurrence = sanitizeRecurrenceRule(completedOrSkippedTask.recurrence);
 
   batch.set(doc(db, 'tasks', nextTaskId), {
     id: nextTaskId,
@@ -557,14 +750,15 @@ function appendNextRecurringOccurrenceToBatch(
     areaId: completedOrSkippedTask.areaId ?? null,
     parentId: null,
     status: 'open',
-    dueDate: sanitizeDate(nextDueDate),
-    dueTime: sanitizeTime(completedOrSkippedTask.dueTime),
+    dueDate: cleanDueDate,
+    dueTime: cleanDueTime,
     priority: completedOrSkippedTask.priority ?? 'none',
     reminderAt: shiftedReminder
       ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
       : null,
+    reminderRules: nextReminderRules,
     position: completedOrSkippedTask.position,
-    recurrence: sanitizeRecurrenceRule(completedOrSkippedTask.recurrence),
+    recurrence: cleanRecurrence,
     seriesId,
     completedOccurrences: nextCompletedOccurrences,
     starredDate: null,
@@ -601,6 +795,7 @@ function appendNextRecurringOccurrenceToBatch(
       dueTime: sanitizeTime(sub.dueTime),
       priority: sub.priority ?? 'none',
       reminderAt: null,
+      reminderRules: [],
       position: sub.position,
       recurrence: null,
       seriesId: null,
@@ -611,16 +806,52 @@ function appendNextRecurringOccurrenceToBatch(
       completedAt: null,
     });
   }
+
+  return {
+    id: nextTaskId,
+    ownerId: completedOrSkippedTask.ownerId,
+    title: completedOrSkippedTask.title.slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN),
+    notes: (completedOrSkippedTask.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+    areaId: completedOrSkippedTask.areaId ?? null,
+    parentId: null,
+    status: 'open',
+    dueDate: cleanDueDate,
+    dueTime: cleanDueTime,
+    priority: completedOrSkippedTask.priority ?? 'none',
+    reminderAt: shiftedReminder
+      ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
+      : null,
+    reminderRules: nextReminderRules,
+    position: completedOrSkippedTask.position,
+    recurrence: cleanRecurrence,
+    seriesId,
+    completedOccurrences: nextCompletedOccurrences,
+    starredDate: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    completedAt: null,
+  };
+}
+
+export interface ToggleTaskStatusResult {
+  completedTaskIds: string[];
+  reopenedTasks: Task[];
+  createdRecurringTasks: Task[];
 }
 
 export async function toggleTaskStatus(
   task: Task,
   allTasks: Task[],
   autoCompleteParent: boolean
-): Promise<void> {
+): Promise<ToggleTaskStatusResult> {
   const nextStatus: TaskStatus = task.status === 'open' ? 'done' : 'open';
   const path = `tasks/${task.id}`;
   const todayStr = toLocalDateString(new Date());
+  const result: ToggleTaskStatusResult = {
+    completedTaskIds: [],
+    reopenedTasks: [],
+    createdRecurringTasks: [],
+  };
 
   try {
     const batch = writeBatch(db);
@@ -634,6 +865,12 @@ export async function toggleTaskStatus(
         ? (task.completedOccurrences ?? 0) + 1
         : Math.max(0, (task.completedOccurrences ?? 1) - 1);
 
+    if (nextStatus === 'done') {
+      result.completedTaskIds.push(task.id);
+    } else {
+      result.reopenedTasks.push({ ...task, status: 'open' });
+    }
+
     if (isRecurringTopLevel) {
       batch.update(taskRef, {
         status: nextStatus,
@@ -646,13 +883,14 @@ export async function toggleTaskStatus(
       if (nextStatus === 'done' && task.recurrence) {
         const nextDueDate = getNextOccurrence(task, todayStr);
         if (nextDueDate) {
-          appendNextRecurringOccurrenceToBatch(
+          const spawned = appendNextRecurringOccurrenceToBatch(
             batch,
             task,
             allTasks,
             nextDueDate,
             nextCompletedOccurrences
           );
+          result.createdRecurringTasks.push(spawned);
         }
       }
     } else {
@@ -674,6 +912,7 @@ export async function toggleTaskStatus(
           siblings.every((s) => (s.id === task.id ? true : s.status === 'done'));
 
         if (allSiblingsDone) {
+          result.completedTaskIds.push(parentTask.id);
           const parentIsRecurring = Boolean(parentTask.recurrence);
           const parentNextCount = (parentTask.completedOccurrences ?? 0) + 1;
 
@@ -686,13 +925,14 @@ export async function toggleTaskStatus(
             });
             const nextParentDue = getNextOccurrence(parentTask, todayStr);
             if (nextParentDue) {
-              appendNextRecurringOccurrenceToBatch(
+              const spawnedParent = appendNextRecurringOccurrenceToBatch(
                 batch,
                 parentTask,
                 allTasks,
                 nextParentDue,
                 parentNextCount
               );
+              result.createdRecurringTasks.push(spawnedParent);
             }
           } else {
             batch.update(doc(db, 'tasks', parentTask.id), {
@@ -706,6 +946,7 @@ export async function toggleTaskStatus(
     }
 
     await batch.commit();
+    return result;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -718,8 +959,8 @@ export async function toggleTaskStatus(
 export async function skipRecurringOccurrence(
   task: Task,
   allTasks: Task[]
-): Promise<void> {
-  if (!task.recurrence) return;
+): Promise<{ updatedTask: Task | null; deletedTaskIds: string[] }> {
+  if (!task.recurrence) return { updatedTask: null, deletedTaskIds: [] };
   const path = `tasks/${task.id}`;
   const todayStr = toLocalDateString(new Date());
 
@@ -730,30 +971,44 @@ export async function skipRecurringOccurrence(
     if (!nextDueDate) {
       // No future occurrences remain after skipping this one
       const subtasks = allTasks.filter((t) => t.parentId === task.id);
+      const deletedIds = [task.id, ...subtasks.map((s) => s.id)];
       for (const sub of subtasks) {
         batch.delete(doc(db, 'tasks', sub.id));
       }
       batch.delete(doc(db, 'tasks', task.id));
+      await batch.commit();
+      return { updatedTask: null, deletedTaskIds: deletedIds };
     } else {
       const shiftedReminder = shiftReminderWithOffset(
         task.reminderAt,
         task.dueDate,
         nextDueDate
       );
+      const nextRules = shiftTaskReminderRulesForNextOccurrence(
+        task.reminderRules,
+        task.dueDate,
+        nextDueDate
+      );
+      const cleanDueDate = sanitizeDate(nextDueDate);
+      const cleanDueTime = sanitizeTime(task.dueTime);
+      const cleanRecurrence = sanitizeRecurrenceRule(task.recurrence);
+      const effectiveSeriesId = task.seriesId || generateSafeId('series');
+
       batch.update(doc(db, 'tasks', task.id), {
         title: task.title,
         notes: task.notes,
         areaId: task.areaId,
         status: 'open',
-        dueDate: sanitizeDate(nextDueDate),
-        dueTime: sanitizeTime(task.dueTime),
+        dueDate: cleanDueDate,
+        dueTime: cleanDueTime,
         priority: task.priority,
         reminderAt: shiftedReminder
           ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
           : null,
+        reminderRules: nextRules,
         position: task.position,
-        recurrence: sanitizeRecurrenceRule(task.recurrence),
-        seriesId: task.seriesId || generateSafeId('series'),
+        recurrence: cleanRecurrence,
+        seriesId: effectiveSeriesId,
         completedOccurrences: task.completedOccurrences ?? 0,
         starredDate: null,
         completedAt: null,
@@ -771,9 +1026,26 @@ export async function skipRecurringOccurrence(
           });
         }
       }
-    }
 
-    await batch.commit();
+      await batch.commit();
+      return {
+        updatedTask: {
+          ...task,
+          status: 'open',
+          dueDate: cleanDueDate,
+          dueTime: cleanDueTime,
+          reminderAt: shiftedReminder
+            ? shiftedReminder.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
+            : null,
+          reminderRules: nextRules,
+          recurrence: cleanRecurrence,
+          seriesId: effectiveSeriesId,
+          starredDate: null,
+          completedAt: null,
+        },
+        deletedTaskIds: [],
+      };
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -831,13 +1103,16 @@ export async function updateTaskDetails(
   input: UpdateTaskDetailsInput,
   allTasks: Task[] = [],
   scope: RecurringMutationScope = 'this_and_future'
-): Promise<void> {
+): Promise<Task[]> {
   const path = `tasks/${task.id}`;
   const cleanTitle =
     input.title.trim().slice(0, VALIDATION_LIMITS.TASK_TITLE_MAX_LEN) ||
     'Untitled task';
   const statusChanged = task.status !== input.status;
   const cleanRecurrence = sanitizeRecurrenceRule(input.recurrence);
+  const cleanReminderRules = sanitizeTaskReminderRules(
+    input.reminderRules !== undefined ? input.reminderRules : task.reminderRules
+  );
 
   // If scope is 'this_only' on an existing series, detach this task from the series or apply only to this occurrence
   const effectiveSeriesId =
@@ -849,19 +1124,27 @@ export async function updateTaskDetails(
       ? input.seriesId || task.seriesId || generateSafeId('series')
       : null;
 
+  const cleanDueDate = sanitizeDate(input.dueDate);
+  const cleanDueTime = sanitizeTime(input.dueTime);
+  const cleanNotes = (input.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN);
+  const cleanReminderAt = input.reminderAt
+    ? input.reminderAt.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
+    : null;
+
+  const updatedTasks: Task[] = [];
+
   try {
     const batch = writeBatch(db);
     const payload: Record<string, unknown> = {
       title: cleanTitle,
-      notes: (input.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+      notes: cleanNotes,
       areaId: input.areaId ?? null,
       status: input.status,
-      dueDate: sanitizeDate(input.dueDate),
-      dueTime: sanitizeTime(input.dueTime),
+      dueDate: cleanDueDate,
+      dueTime: cleanDueTime,
       priority: input.priority,
-      reminderAt: input.reminderAt
-        ? input.reminderAt.slice(0, VALIDATION_LIMITS.REMINDER_MAX_LEN)
-        : null,
+      reminderAt: cleanReminderAt,
+      reminderRules: cleanReminderRules,
       position: Number(input.position),
       recurrence: cleanRecurrence,
       seriesId: effectiveSeriesId,
@@ -877,6 +1160,21 @@ export async function updateTaskDetails(
     }
 
     batch.update(doc(db, 'tasks', task.id), payload);
+    updatedTasks.push({
+      ...task,
+      title: cleanTitle,
+      notes: cleanNotes,
+      areaId: input.areaId ?? null,
+      status: input.status,
+      dueDate: cleanDueDate,
+      dueTime: cleanDueTime,
+      priority: input.priority,
+      reminderAt: cleanReminderAt,
+      reminderRules: cleanReminderRules,
+      position: Number(input.position),
+      recurrence: cleanRecurrence,
+      seriesId: effectiveSeriesId,
+    });
 
     // If editing "this_and_future", also propagate template fields to any other open tasks in the same series
     if (scope === 'this_and_future' && task.seriesId) {
@@ -889,18 +1187,31 @@ export async function updateTaskDetails(
       for (const sib of siblingOpenSeriesTasks) {
         batch.update(doc(db, 'tasks', sib.id), {
           title: cleanTitle,
-          notes: (input.notes ?? '').slice(0, VALIDATION_LIMITS.TASK_NOTES_MAX_LEN),
+          notes: cleanNotes,
           areaId: input.areaId ?? null,
-          dueTime: sanitizeTime(input.dueTime),
+          dueTime: cleanDueTime,
           priority: input.priority,
+          reminderRules: cleanReminderRules,
           recurrence: cleanRecurrence,
           seriesId: effectiveSeriesId,
           updatedAt: serverTimestamp(),
+        });
+        updatedTasks.push({
+          ...sib,
+          title: cleanTitle,
+          notes: cleanNotes,
+          areaId: input.areaId ?? null,
+          dueTime: cleanDueTime,
+          priority: input.priority,
+          reminderRules: cleanReminderRules,
+          recurrence: cleanRecurrence,
+          seriesId: effectiveSeriesId,
         });
       }
     }
 
     await batch.commit();
+    return updatedTasks;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -929,10 +1240,13 @@ export async function deleteTaskWithSubtasks(
   taskId: string,
   allTasks: Task[],
   scope: RecurringMutationScope = 'this_and_future'
-): Promise<void> {
+): Promise<{ deletedTaskIds: string[]; createdRecurringTasks: Task[] }> {
   const path = `tasks/${taskId}`;
   const targetTask = allTasks.find((t) => t.id === taskId);
-  if (!targetTask) return;
+  if (!targetTask) return { deletedTaskIds: [], createdRecurringTasks: [] };
+
+  const deletedTaskIds: string[] = [];
+  const createdRecurringTasks: Task[] = [];
 
   try {
     const batch = writeBatch(db);
@@ -942,8 +1256,10 @@ export async function deleteTaskWithSubtasks(
     const subtasks = allTasks.filter((t) => t.parentId === taskId);
     for (const sub of subtasks) {
       batch.delete(doc(db, 'tasks', sub.id));
+      deletedTaskIds.push(sub.id);
     }
     batch.delete(doc(db, 'tasks', taskId));
+    deletedTaskIds.push(taskId);
 
     if (targetTask.recurrence && targetTask.parentId === null) {
       if (scope === 'this_only' && targetTask.status === 'open') {
@@ -960,13 +1276,14 @@ export async function deleteTaskWithSubtasks(
         if (!otherOpenInSeries) {
           const nextDueDate = getNextOccurrence(targetTask, todayStr);
           if (nextDueDate) {
-            appendNextRecurringOccurrenceToBatch(
+            const spawned = appendNextRecurringOccurrenceToBatch(
               batch,
               targetTask,
               allTasks,
               nextDueDate,
               targetTask.completedOccurrences ?? 0
             );
+            createdRecurringTasks.push(spawned);
           }
         }
       } else if (scope === 'this_and_future' && targetTask.seriesId) {
@@ -981,13 +1298,16 @@ export async function deleteTaskWithSubtasks(
           const futSubs = allTasks.filter((s) => s.parentId === fut.id);
           for (const fs of futSubs) {
             batch.delete(doc(db, 'tasks', fs.id));
+            deletedTaskIds.push(fs.id);
           }
           batch.delete(doc(db, 'tasks', fut.id));
+          deletedTaskIds.push(fut.id);
         }
       }
     }
 
     await batch.commit();
+    return { deletedTaskIds, createdRecurringTasks };
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -12,25 +12,27 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'manifest.json'],
+        includeAssets: [
+          'icon.svg',
+          'manifest.json',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'firebase-messaging-sw.js',
+        ],
         manifest: {
           id: '/',
           name: 'Cadence Personal Planner',
           short_name: 'Cadence',
           description:
-            'A calm, mobile-first personal planner with customizable areas, subtasks, and quick capture.',
+            'A calm, mobile-first personal planner with customizable areas, subtasks, recurring tasks, Google Calendar sync, and reminders.',
           theme_color: '#0f172a',
           background_color: '#f8fafc',
           display: 'standalone',
           start_url: '/',
           scope: '/',
           icons: [
-            {
-              src: '/icon.svg',
-              sizes: 'any',
-              type: 'image/svg+xml',
-              purpose: 'any',
-            },
             {
               src: '/pwa-192x192.png',
               sizes: '192x192',
@@ -52,6 +54,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         },
         devOptions: {

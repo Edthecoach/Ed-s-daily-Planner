@@ -2,20 +2,13 @@
   "id": "/",
   "name": "Cadence Personal Planner",
   "short_name": "Cadence",
-  "description": "A calm, mobile-first personal planner with customizable areas, subtasks, and quick capture.",
+  "description": "A calm, mobile-first personal planner with customizable areas, subtasks, recurring tasks, Google Calendar sync, and reminders.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f8fafc",
   "theme_color": "#0f172a",
-  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
   "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
     {
       "src": "/pwa-192x192.png",
       "sizes": "192x192",

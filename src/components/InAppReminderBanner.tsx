@@ -1,0 +1,130 @@
+import React from 'react';
+import { Bell, Calendar, Check, Clock, X } from 'lucide-react';
+import { InAppDueReminder } from '../types/reminders';
+
+interface InAppReminderBannerProps {
+  items: InAppDueReminder[];
+  onOpenTask: (item: InAppDueReminder) => void;
+  onComplete: (item: InAppDueReminder) => void;
+  onSnoozeOneHour: (item: InAppDueReminder) => void;
+  onDismiss: (item: InAppDueReminder) => void;
+}
+
+export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
+  items,
+  onOpenTask,
+  onComplete,
+  onSnoozeOneHour,
+  onDismiss,
+}) => {
+  if (items.length === 0) return null;
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed top-15 lg:top-4 right-4 left-4 sm:left-auto sm:w-full sm:max-w-md z-50 space-y-2.5 pointer-events-none"
+    >
+      {items.slice(0, 3).map((item) => {
+        const isCalendar = item.sourceType === 'calendar_event';
+        const isTask = item.sourceType === 'task' && Boolean(item.taskId);
+
+        return (
+          <div
+            key={item.id}
+            role="alert"
+            className="pointer-events-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-4 flex flex-col gap-3"
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  item.priority === 'high'
+                    ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                    : isCalendar
+                    ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                    : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {isCalendar ? (
+                  <Calendar className="w-4 h-4" />
+                ) : (
+                  <Bell className="w-4 h-4" />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    {isCalendar
+                      ? 'Calendar Reminder'
+                      : item.sourceType === 'digest'
+                      ? 'Daily Summary'
+                      : item.priority === 'high'
+                      ? 'High-Priority Reminder'
+                      : 'Task Reminder'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onDismiss(item)}
+                    aria-label="Dismiss reminder"
+                    className="w-7 h-7 -mr-1.5 -mt-1 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => isTask && onOpenTask(item)}
+                  className={`mt-0.5 text-left block w-full ${
+                    isTask ? 'hover:underline cursor-pointer' : 'cursor-default'
+                  }`}
+                >
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                    {item.title}
+                  </div>
+                  {item.body && (
+                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {item.body}
+                    </div>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+              {isTask && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(item)}
+                  className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Open
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onSnoozeOneHour(item)}
+                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                Snooze 1h
+              </button>
+
+              {isTask && (
+                <button
+                  type="button"
+                  onClick={() => onComplete(item)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Complete
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

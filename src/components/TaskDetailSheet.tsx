@@ -12,6 +12,7 @@ import {
   Repeat,
   SkipForward,
   Star,
+  Bell,
 } from 'lucide-react';
 import {
   Area,
@@ -26,12 +27,26 @@ import {
   TaskStatus,
   UpdateTaskDetailsInput,
 } from '../types/planner';
+import {
+  NotificationPreferences,
+  ReminderOffsetPreset,
+  TaskReminderRule,
+} from '../types/reminders';
 import { getSubtaskProgress, getTodayDateString } from '../utils/plannerUtils';
 import {
   describeRecurrence,
   getNextOccurrence,
   parseLocalNoon,
 } from '../utils/recurrence';
+import {
+  applyQuietHours,
+  computeTaskReminderUtcDate,
+  describeReminderRule,
+  formatHHMMDisplay,
+  formatReminderDateTime,
+  REMINDER_PRESET_OPTIONS,
+  toLocalDateTimeInputValue,
+} from '../utils/reminderUtils';
 
 interface TaskDetailSheetProps {
   task: Task | null;
@@ -39,6 +54,7 @@ interface TaskDetailSheetProps {
   areas: Area[];
   todayStr: string;
   canStarMore: boolean;
+  notificationPrefs: NotificationPreferences;
   onClose: () => void;
   onSelectTask: (task: Task) => void;
   onSaveTaskDetails: (
@@ -112,6 +128,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   areas,
   todayStr,
   canStarMore,
+  notificationPrefs,
   onClose,
   onSelectTask,
   onSaveTaskDetails,
@@ -129,7 +146,10 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('none');
-  const [reminderAt, setReminderAt] = useState('');
+  const [reminderRules, setReminderRules] = useState<TaskReminderRule[]>([]);
+  const [selectedReminderPreset, setSelectedReminderPreset] =
+    useState<ReminderOffsetPreset | 'none'>('at_time');
+  const [customReminderDateTime, setCustomReminderDateTime] = useState('');
   const [position, setPosition] = useState<number>(0);
 
   // Recurrence state
@@ -158,7 +178,25 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     setDueDate(task.dueDate ?? '');
     setDueTime(task.dueTime ?? '');
     setPriority(task.priority);
-    setReminderAt(task.reminderAt ?? '');
+
+    // Hydrate multi-reminder rules (falling back to legacy reminderAt if present)
+    if (task.reminderRules && task.reminderRules.length > 0) {
+      setReminderRules(task.reminderRules);
+    } else if (task.reminderAt) {
+      setReminderRules([
+        {
+          id: 'legacy_custom',
+          preset: 'custom',
+          customIso: task.reminderAt,
+        },
+      ]);
+    } else {
+      setReminderRules([]);
+    }
+
+    setSelectedReminderPreset('at_time');
+    const defaultCustomDate = new Date(Date.now() + 60 * 60 * 1000);
+    setCustomReminderDateTime(toLocalDateTimeInputValue(defaultCustomDate));
     setPosition(task.position);
 
     const existingRec = task.recurrence ?? null;
@@ -331,10 +369,69 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     updateCustomRecurrence({ daysOfWeek: nextDays });
   };
 
+  const handleAddReminderRule = () => {
+    if (selectedReminderPreset === 'none') {
+      setReminderRules([]);
+      return;
+    }
+
+    if (reminderRules.length >= 10) return;
+
+    if (selectedReminderPreset === 'custom') {
+      if (!customReminderDateTime) return;
+      const newRule: TaskReminderRule = {
+        id: `rem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        preset: 'custom',
+        customIso: customReminderDateTime,
+      };
+      setReminderRules((prev) => [...prev, newRule]);
+      return;
+    }
+
+    // Avoid duplicating identical non-custom presets
+    if (reminderRules.some((r) => r.preset === selectedReminderPreset)) {
+      return;
+    }
+
+    const newRule: TaskReminderRule = {
+      id: `rem_${selectedReminderPreset}_${Date.now().toString(36)}`,
+      preset: selectedReminderPreset,
+      customIso: null,
+    };
+    setReminderRules((prev) => [...prev, newRule]);
+  };
+
+  const handleRemoveReminderRule = (ruleId: string) => {
+    setReminderRules((prev) => prev.filter((r) => r.id !== ruleId));
+  };
+
+  const handleClearAllReminders = () => {
+    setReminderRules([]);
+  };
+
   const performSaveWithScope = async (scope: RecurringMutationScope) => {
     if (!title.trim() || isSaving) return;
     setIsSaving(true);
     try {
+      // Compute earliest reminder timestamp string for legacy reminderAt display
+      let summaryReminderAt: string | null = null;
+      if (reminderRules.length > 0) {
+        const computedDates = reminderRules
+          .map((rule) =>
+            computeTaskReminderUtcDate(
+              dueDate || null,
+              dueTime || null,
+              notificationPrefs.defaultReminderTime,
+              rule
+            )
+          )
+          .filter((d): d is Date => d !== null)
+          .sort((a, b) => a.getTime() - b.getTime());
+        if (computedDates.length > 0) {
+          summaryReminderAt = computedDates[0].toISOString();
+        }
+      }
+
       await onSaveTaskDetails(
         task,
         {
@@ -345,7 +442,8 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
           dueDate: dueDate || null,
           dueTime: dueTime || null,
           priority,
-          reminderAt: reminderAt || null,
+          reminderAt: summaryReminderAt,
+          reminderRules,
           position: Number(position) || 0,
           recurrence: isSubtask ? null : recurrence,
           seriesId: isSubtask ? null : task.seriesId,
@@ -630,7 +728,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
               </div>
 
               {/* Priority */}
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
                   Priority
                 </label>
@@ -645,30 +743,144 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   <option value="high">High</option>
                 </select>
               </div>
+            </div>
 
-              {/* Reminder At */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Reminder (Stored)
-                  </label>
-                  {reminderAt && (
-                    <button
-                      type="button"
-                      onClick={() => setReminderAt('')}
-                      className="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      Clear
-                    </button>
+            {/* Multi-Reminder Control */}
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <Bell className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  Reminders
+                  {reminderRules.length > 0 && (
+                    <span className="text-slate-400 dark:text-slate-500 font-normal tabular-nums">
+                      ({reminderRules.length})
+                    </span>
                   )}
-                </div>
-                <input
-                  type="datetime-local"
-                  value={reminderAt}
-                  onChange={(e) => setReminderAt(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
+                </label>
+
+                {reminderRules.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllReminders}
+                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                  >
+                    Clear all (None)
+                  </button>
+                )}
               </div>
+
+              {/* Active Reminders List */}
+              {reminderRules.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden bg-slate-50/50 dark:bg-slate-800/30">
+                  {reminderRules.map((rule) => {
+                    const rawUtc = computeTaskReminderUtcDate(
+                      dueDate || null,
+                      dueTime || null,
+                      notificationPrefs.defaultReminderTime,
+                      rule
+                    );
+                    const quietResult = rawUtc
+                      ? applyQuietHours(rawUtc, notificationPrefs, priority)
+                      : null;
+
+                    return (
+                      <div
+                        key={rule.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                            {describeReminderRule(rule)}
+                          </div>
+                          {quietResult ? (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                              Fires {formatReminderDateTime(quietResult.effectiveDate)}
+                              {quietResult.deferredByQuietHours
+                                ? ' (held until quiet hours end)'
+                                : ''}
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                              Set a due date above to schedule this reminder
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveReminderRule(rule.id)}
+                          aria-label={`Remove ${describeReminderRule(rule)} reminder`}
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Add Reminder Control */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <select
+                  value={selectedReminderPreset}
+                  onChange={(e) => {
+                    const val = e.target.value as ReminderOffsetPreset | 'none';
+                    setSelectedReminderPreset(val);
+                    if (val === 'none') {
+                      handleClearAllReminders();
+                    }
+                  }}
+                  aria-label="Reminder timing"
+                  className="flex-1 min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                >
+                  <option value="none">None (no reminders)</option>
+                  {REMINDER_PRESET_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {selectedReminderPreset !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={handleAddReminderRule}
+                    disabled={
+                      reminderRules.length >= 10 ||
+                      (selectedReminderPreset !== 'custom' &&
+                        reminderRules.some(
+                          (r) => r.preset === selectedReminderPreset
+                        ))
+                    }
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add reminder
+                  </button>
+                )}
+              </div>
+
+              {selectedReminderPreset === 'custom' && (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Custom reminder date & time (local timezone)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={customReminderDateTime}
+                    onChange={(e) => setCustomReminderDateTime(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {dueDate && !dueTime
+                  ? `No due time set — dated reminders will use your default reminder time (${formatHHMMDisplay(
+                      notificationPrefs.defaultReminderTime
+                    )}).`
+                  : 'You can add multiple reminders per task. Recurring tasks carry their reminders forward automatically.'}
+              </p>
             </div>
 
             {/* Repeat / Recurrence Control (Top-level tasks only) */}

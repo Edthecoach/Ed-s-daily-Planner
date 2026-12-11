@@ -1,3 +1,9 @@
+import {
+  CalendarReminderLeadMinutes,
+  DeviceTokenEntry,
+  TaskReminderRule,
+} from './reminders';
+
 export type AreaType = 'list' | 'projects' | 'coaching' | 'fitness';
 
 export type TaskStatus = 'open' | 'done';
@@ -34,6 +40,20 @@ export interface UserSettings {
   autoCompleteParent: boolean;
   seededAreas: boolean;
   themeMode: ThemeMode;
+  defaultReminderTime: string;
+  timezone: string;
+  morningDigestEnabled: boolean;
+  morningDigestTime: string;
+  lastMorningDigestDate: string | null;
+  overdueNudgeEnabled: boolean;
+  overdueNudgeTime: string;
+  lastOverdueNudgeDate: string | null;
+  calendarReminderMinutes: CalendarReminderLeadMinutes;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+  quietHoursAllowHighPriority: boolean;
+  deviceTokens: DeviceTokenEntry[];
   createdAt: Date | null;
   updatedAt: Date | null;
 }
@@ -62,7 +82,8 @@ export interface Task {
   dueDate: string | null; // YYYY-MM-DD
   dueTime: string | null; // HH:MM
   priority: TaskPriority;
-  reminderAt: string | null; // ISO string stored for future reminder service
+  reminderAt: string | null; // Legacy/summary ISO string
+  reminderRules?: TaskReminderRule[]; // Multi-reminder rules synced to /reminders collection
   position: number;
   recurrence: RecurrenceRule | null;
   seriesId: string | null;
@@ -82,6 +103,7 @@ export interface CreateTaskInput {
   dueTime?: string | null;
   priority?: TaskPriority;
   reminderAt?: string | null;
+  reminderRules?: TaskReminderRule[];
   position?: number;
   recurrence?: RecurrenceRule | null;
   seriesId?: string | null;
@@ -98,6 +120,7 @@ export interface UpdateTaskDetailsInput {
   dueTime: string | null;
   priority: TaskPriority;
   reminderAt: string | null;
+  reminderRules?: TaskReminderRule[];
   position: number;
   recurrence: RecurrenceRule | null;
   seriesId: string | null;
