@@ -32,6 +32,30 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          categories: ['productivity', 'lifestyle'],
+          shortcuts: [
+            {
+              name: 'Quick Capture',
+              short_name: 'Capture',
+              description: 'Add a task straight to Inbox',
+              url: '/?openView=capture',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+            {
+              name: 'Today & Inbox',
+              short_name: 'Today',
+              description: 'Open your Today plan',
+              url: '/',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+            {
+              name: 'Weekly Review',
+              short_name: 'Review',
+              description: 'Start or resume your Weekly Review',
+              url: '/?openView=review',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

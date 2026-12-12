@@ -19,6 +19,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   Keyboard,
+  LayoutGrid,
   Search,
   Settings as SettingsIcon,
   Plus,
@@ -130,6 +131,7 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { UndoToast, UndoToastItem } from './components/UndoToast';
+import { MobileAreasSheet } from './components/MobileAreasSheet';
 import { TrashItem } from './types/trash';
 import {
   moveProjectToTrash,
@@ -421,6 +423,7 @@ function PlannerShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [mobileAreasOpen, setMobileAreasOpen] = useState(false);
   const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
   const hasAutoPurgedTrashRef = useRef(false);
   const hasPromptedOnboardingRef = useRef(false);
@@ -543,6 +546,8 @@ function PlannerShell() {
     const sessionId = params.get('sessionId');
     if (openView === 'review') {
       setRoute({ type: 'review' });
+    } else if (openView === 'capture') {
+      setQuickCaptureOpen(true);
     }
     if (taskId || action || openView || sessionId) {
       if (
@@ -575,7 +580,7 @@ function PlannerShell() {
     return unsub;
   }, []);
 
-  // 2. Sync Light / Dark Mode with system setting or explicit user setting
+  // 2. Sync Light / Dark Mode and Android/Mobile status bar theme-color
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -587,6 +592,17 @@ function PlannerShell() {
         document.documentElement.classList.add('dark');
       } else {
         document.documentElement.classList.remove('dark');
+      }
+
+      const targetColor = shouldBeDark ? '#0f172a' : '#ffffff';
+      const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
+      if (themeMetas.length > 0) {
+        themeMetas.forEach((meta) => meta.setAttribute('content', targetColor));
+      } else {
+        const meta = document.createElement('meta');
+        meta.name = 'theme-color';
+        meta.content = targetColor;
+        document.head.appendChild(meta);
       }
     };
 
@@ -2110,7 +2126,7 @@ function PlannerShell() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 px-6 py-12 max-w-4xl mx-auto">
+      <div className="min-h-dvh bg-slate-50 dark:bg-slate-950 px-6 py-12 max-w-4xl mx-auto">
         <LoadingSkeleton variant="page" />
       </div>
     );
@@ -2118,7 +2134,7 @@ function PlannerShell() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex flex-col justify-center items-center bg-slate-50 dark:bg-slate-950 px-4 py-12">
+      <div className="min-h-dvh flex flex-col justify-center items-center bg-slate-50 dark:bg-slate-950 px-4 py-12 pt-safe pb-safe">
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 p-8 shadow-sm">
           <div className="w-12 h-12 rounded-2xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center mb-6">
             <CheckSquare className="w-6 h-6" />
@@ -3549,7 +3565,7 @@ function PlannerShell() {
     route.type === 'area' ? areasMap.get(route.areaId) || null : null;
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-dvh flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:w-72 lg:flex-col lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200/80 dark:border-slate-800 z-30">
         <div className="px-5 h-16 flex items-center justify-between border-b border-slate-100 dark:border-slate-800">
@@ -3739,46 +3755,40 @@ function PlannerShell() {
       </aside>
 
       {/* Mobile Header */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 px-4 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'today' })}
-          className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-2 min-h-[44px]"
-        >
-          <span className="w-6 h-6 rounded-md bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center">
-            <CheckSquare className="w-3.5 h-3.5" />
-          </span>
-          Cadence
-        </button>
+      <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="h-13 px-4 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setRoute({ type: 'today' })}
+            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-2 min-h-[44px]"
+          >
+            <span className="w-6 h-6 rounded-md bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center">
+              <CheckSquare className="w-3.5 h-3.5" />
+            </span>
+            Cadence
+          </button>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <PWAInstallButton />
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            aria-label="Search planner"
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <Search className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoute({ type: 'settings' })}
-            aria-label="Open settings"
-            className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
-              route.type === 'settings'
-                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <SettingsIcon className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setRoute({ type: 'settings' })}
+              aria-label="Open settings"
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                route.type === 'settings'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SettingsIcon className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="flex-1 lg:pl-72">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 pt-6 sm:pt-8">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 lg:px-10 pt-4 sm:pt-8 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-12">
           <OfflineIndicator />
           {route.type === 'today' && (
             <ErrorBoundary moduleName="Today & Inbox" resetKey="today">
@@ -4124,12 +4134,12 @@ function PlannerShell() {
           aria-hidden="true"
         />
       )}
-      <div className="fixed right-5 bottom-20 lg:bottom-8 z-40 flex flex-col items-end gap-2">
+      <div className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-8 z-40 flex flex-col items-end gap-2">
         {fabMenuOpen && (
           <div
             role="menu"
             aria-label="Quick actions"
-            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 min-w-[200px] space-y-1"
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 min-w-[210px] space-y-1"
           >
             <button
               type="button"
@@ -4138,7 +4148,7 @@ function PlannerShell() {
                 setFabMenuOpen(false);
                 setQuickCaptureOpen(true);
               }}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
             >
               <CheckSquare className="w-4 h-4 text-slate-500" />
               <span>New task</span>
@@ -4155,7 +4165,7 @@ function PlannerShell() {
                       : primaryFitnessAreaId;
                   setQuickWorkoutAreaId(targetFitnessAreaId);
                 }}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
               >
                 <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Quick log workout</span>
@@ -4173,7 +4183,7 @@ function PlannerShell() {
                       : primaryChurchAreaId;
                   setQuickPrayerAreaId(targetChurchAreaId);
                 }}
-                className="w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
               >
                 <Heart className="w-4 h-4 text-rose-500" />
                 <span>Quick add prayer</span>
@@ -4202,111 +4212,110 @@ function PlannerShell() {
         </button>
       </div>
 
-      {/* Mobile Bottom Tab Bar listing Today, Upcoming, and all Areas */}
+      {/* Mobile Bottom Tab Bar: 5-column one-handed thumb navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 flex items-center overflow-x-auto px-2 gap-1"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800"
       >
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'today' })}
-          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-            route.type === 'today'
-              ? 'text-sky-600 dark:text-sky-400 font-semibold'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <CalendarCheck className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
-            Today
-          </span>
-        </button>
+        <div className="grid grid-cols-5 items-center h-15 px-1">
+          <button
+            type="button"
+            onClick={() => setRoute({ type: 'today' })}
+            className={`relative min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+              route.type === 'today'
+                ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <span className="relative">
+              <CalendarCheck className="w-5 h-5" />
+              {todayAndInboxCount > 0 && (
+                <span className="absolute -top-1 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-sky-600 dark:bg-sky-500 text-white dark:text-slate-950 text-[9px] font-bold tabular-nums flex items-center justify-center">
+                  {todayAndInboxCount > 99 ? '99+' : todayAndInboxCount}
+                </span>
+              )}
+            </span>
+            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+              Today
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'upcoming' })}
-          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-            route.type === 'upcoming'
-              ? 'text-sky-600 dark:text-sky-400 font-semibold'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <CalendarDays className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
-            Upcoming
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setRoute({ type: 'upcoming' })}
+            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+              route.type === 'upcoming'
+                ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <CalendarDays className="w-5 h-5" />
+            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+              Upcoming
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'review' })}
-          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-            route.type === 'review'
-              ? 'text-sky-600 dark:text-sky-400 font-semibold'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <ClipboardCheck className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
-            Review
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'someday' })}
-          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-            route.type === 'someday'
-              ? 'text-sky-600 dark:text-sky-400 font-semibold'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <Archive className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
-            Someday
-          </span>
-        </button>
-
-        {activeAreas.map((area) => {
-          const isSelected = route.type === 'area' && route.areaId === area.id;
-          return (
-            <button
-              key={area.id}
-              type="button"
-              onClick={() => setRoute({ type: 'area', areaId: area.id })}
-              className={`min-h-[48px] px-3 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-                isSelected
-                  ? 'text-slate-900 dark:text-slate-100 font-semibold bg-slate-100/80 dark:bg-slate-800/80'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
+          <button
+            type="button"
+            onClick={() => setMobileAreasOpen(true)}
+            aria-expanded={mobileAreasOpen}
+            aria-label="Open life areas menu"
+            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+              route.type === 'area' || route.type === 'someday' || mobileAreasOpen
+                ? 'text-slate-900 dark:text-slate-100 font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {route.type === 'area' && currentArea ? (
               <span
                 className="flex items-center justify-center"
-                style={{ color: isSelected ? area.color : undefined }}
+                style={{ color: currentArea.color }}
               >
-                <AreaIcon name={area.icon} className="w-5 h-5" />
+                <AreaIcon name={currentArea.icon} className="w-5 h-5" />
               </span>
-              <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap max-w-[76px] truncate">
-                {area.name}
-              </span>
-            </button>
-          );
-        })}
+            ) : (
+              <LayoutGrid className="w-5 h-5" />
+            )}
+            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap max-w-[68px] truncate">
+              {route.type === 'area' && currentArea
+                ? currentArea.name
+                : route.type === 'someday'
+                ? 'Someday'
+                : 'Areas'}
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setRoute({ type: 'settings' })}
-          className={`min-h-[48px] px-3.5 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 transition-colors ${
-            route.type === 'settings'
-              ? 'text-sky-600 dark:text-sky-400 font-semibold'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <SettingsIcon className="w-5 h-5" />
-          <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
-            Settings
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setRoute({ type: 'review' })}
+            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+              route.type === 'review'
+                ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <ClipboardCheck className="w-5 h-5" />
+            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+              Review
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Search planner"
+            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+              searchOpen
+                ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Search className="w-5 h-5" />
+            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+              Search
+            </span>
+          </button>
+        </div>
       </nav>
 
       {/* Quick Capture Modal */}
@@ -4480,6 +4489,21 @@ function PlannerShell() {
 
       {/* Consistent Undo Toast */}
       <UndoToast toast={undoToast} onDismiss={() => setUndoToast(null)} />
+
+      {/* Mobile Life Areas Bottom Drawer */}
+      <MobileAreasSheet
+        open={mobileAreasOpen}
+        areas={activeAreas}
+        activeAreaId={route.type === 'area' ? route.areaId : null}
+        openTasksByArea={openTasksByArea}
+        somedayCount={somedayCount}
+        isSomedayActive={route.type === 'someday'}
+        isSettingsActive={route.type === 'settings'}
+        onClose={() => setMobileAreasOpen(false)}
+        onSelectArea={(areaId) => setRoute({ type: 'area', areaId })}
+        onSelectSomeday={() => setRoute({ type: 'someday' })}
+        onSelectSettings={() => setRoute({ type: 'settings' })}
+      />
     </div>
   );
 }

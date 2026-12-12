@@ -101,16 +101,22 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
     if (touchStartX.current === null || touchStartY.current === null) return;
     const dx = e.touches[0].clientX - touchStartX.current;
     const dy = e.touches[0].clientY - touchStartY.current;
-    // Ignore vertical scrolling gestures
-    if (Math.abs(dy) > Math.abs(dx)) return;
+    // Ignore vertical scrolling gestures or tiny thumb drift
+    if (Math.abs(dx) < 14 || Math.abs(dy) * 1.4 > Math.abs(dx)) return;
     const clamped = Math.max(-96, Math.min(96, dx));
     setSwipeOffset(clamped);
   };
 
   const handleTouchEnd = () => {
     if (swipeOffset >= 64) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
       onToggleStatus(task);
     } else if (swipeOffset <= -64 && onQuickAssign) {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
       setRescheduleOpen(true);
     }
     setSwipeOffset(0);
@@ -148,7 +154,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
             ? { transform: `translateX(${swipeOffset}px)` }
             : undefined
         }
-        className="relative bg-white dark:bg-slate-900 transition-colors group-hover:bg-slate-50/70 dark:group-hover:bg-slate-800/40"
+        className="relative touch-pan-y bg-white dark:bg-slate-900 transition-colors group-hover:bg-slate-50/70 dark:group-hover:bg-slate-800/40"
       >
         <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 min-h-[60px]">
           {/* Checkbox (44x44px touch target) */}

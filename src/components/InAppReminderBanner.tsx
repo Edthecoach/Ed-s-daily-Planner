@@ -22,7 +22,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
   return (
     <div
       aria-live="polite"
-      className="fixed top-15 lg:top-4 right-4 left-4 sm:left-auto sm:w-full sm:max-w-md z-50 space-y-2.5 pointer-events-none"
+      className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] lg:top-4 right-3 left-3 sm:left-auto sm:right-4 sm:w-full sm:max-w-md z-50 space-y-2.5 pointer-events-none"
     >
       {items.slice(0, 3).map((item) => {
         const isCalendar = item.sourceType === 'calendar_event';
@@ -104,7 +104,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                     type="button"
                     onClick={() => onDismiss(item)}
                     aria-label="Dismiss reminder"
-                    className="w-7 h-7 -mr-1.5 -mt-1 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="min-h-[40px] min-w-[40px] -mr-2 -mt-2 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -129,12 +129,12 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800">
               {isWeeklyReview ? (
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
                   Start Weekly Review
                 </button>
@@ -142,7 +142,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
                   Open Writing
                 </button>
@@ -150,7 +150,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
                   Open Fitness
                 </button>
@@ -158,7 +158,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
                   Open Family
                 </button>
@@ -166,7 +166,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
                   Open Church
                 </button>
@@ -176,7 +176,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenTask(item)}
-                      className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       Open
                     </button>
@@ -185,7 +185,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                   <button
                     type="button"
                     onClick={() => onSnoozeOneHour(item)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                    className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
                   >
                     <Clock className="w-3.5 h-3.5" />
                     Snooze 1h
@@ -195,7 +195,7 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                     <button
                       type="button"
                       onClick={() => onComplete(item)}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1"
                     >
                       <Check className="w-3.5 h-3.5" />
                       Complete
