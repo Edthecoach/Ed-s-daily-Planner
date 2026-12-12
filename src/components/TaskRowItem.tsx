@@ -8,6 +8,9 @@ import {
   X,
 } from 'lucide-react';
 import { Area, Task } from '../types/planner';
+import { Client } from '../coaching/types';
+import { getClientFirstName } from '../coaching/coachingUtils';
+import { Project } from '../projects/types';
 import {
   formatPriorityLabel,
   formatReadableDate,
@@ -21,6 +24,9 @@ interface TaskRowItemProps {
   allTasks: Task[];
   areasMap: Map<string, Area>;
   activeAreas?: Area[];
+  clientsMap?: Map<string, Client>;
+  projectsMap?: Map<string, Project>;
+  useFirstNameOnly?: boolean;
   todayStr: string;
   showAreaLabel?: boolean;
   showQuickTriage?: boolean;
@@ -37,6 +43,9 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
   allTasks,
   areasMap,
   activeAreas = [],
+  clientsMap,
+  projectsMap,
+  useFirstNameOnly = false,
   todayStr,
   showAreaLabel = true,
   showQuickTriage = false,
@@ -64,6 +73,15 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
     ? getSubtaskProgress(task.id, allTasks)
     : null;
   const area = task.areaId ? areasMap.get(task.areaId) : null;
+  const linkedClient =
+    task.clientId && clientsMap ? clientsMap.get(task.clientId) || null : null;
+  const linkedClientLabel = linkedClient
+    ? useFirstNameOnly
+      ? getClientFirstName(linkedClient.name)
+      : linkedClient.name
+    : null;
+  const linkedProject =
+    task.projectId && projectsMap ? projectsMap.get(task.projectId) || null : null;
   const effectiveColor = accentColor || area?.color || '#0284c7';
 
   const isOverdue = Boolean(task.dueDate && task.dueDate < todayStr && !isDone);
@@ -264,6 +282,58 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                   <span aria-hidden="true">·</span>
                   <span className="text-slate-700 dark:text-slate-300 font-medium">
                     {subtaskProgress.label}
+                  </span>
+                </>
+              )}
+
+              {linkedClientLabel && (
+                <>
+                  {(showAreaLabel ||
+                    task.dueTime ||
+                    (task.dueDate && task.dueDate !== todayStr) ||
+                    priorityLabel ||
+                    subtaskProgress?.label) && <span aria-hidden="true">·</span>}
+                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
+                    {linkedClient && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: linkedClient.colorTag }}
+                      />
+                    )}
+                    <span>{linkedClientLabel}</span>
+                  </span>
+                </>
+              )}
+
+              {task.waitingOnClient && (
+                <>
+                  {(showAreaLabel ||
+                    task.dueTime ||
+                    (task.dueDate && task.dueDate !== todayStr) ||
+                    priorityLabel ||
+                    subtaskProgress?.label ||
+                    linkedClientLabel) && <span aria-hidden="true">·</span>}
+                  <span className="text-amber-600 dark:text-amber-400 font-medium">
+                    Waiting on client
+                  </span>
+                </>
+              )}
+
+              {linkedProject && (
+                <>
+                  {(showAreaLabel ||
+                    task.dueTime ||
+                    (task.dueDate && task.dueDate !== todayStr) ||
+                    priorityLabel ||
+                    subtaskProgress?.label ||
+                    linkedClientLabel ||
+                    task.waitingOnClient) && <span aria-hidden="true">·</span>}
+                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium max-w-[180px]">
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: linkedProject.color }}
+                    />
+                    <span className="truncate">{linkedProject.title}</span>
                   </span>
                 </>
               )}

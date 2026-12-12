@@ -26,7 +26,25 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
     >
       {items.slice(0, 3).map((item) => {
         const isCalendar = item.sourceType === 'calendar_event';
+        const isWeeklyReview = item.sourceType === 'weekly_review';
+        const isWritingReminder = item.sourceType === 'writing_reminder';
+        const isWorkoutReminder = item.sourceType === 'workout_reminder';
+        const isWeighInReminder = item.sourceType === 'weigh_in_reminder';
+        const isFitnessReminder = isWorkoutReminder || isWeighInReminder;
+        const isFamilyDate = item.sourceType === 'family_date';
+        const isChurchServing = item.sourceType === 'church_serving';
+        const isPrayerReminder = item.sourceType === 'prayer_reminder';
+        const isDevotionReminder = item.sourceType === 'devotion_reminder';
+        const isChurchReminder =
+          isChurchServing || isPrayerReminder || isDevotionReminder;
         const isTask = item.sourceType === 'task' && Boolean(item.taskId);
+        const canOpen =
+          isTask ||
+          isWeeklyReview ||
+          isWritingReminder ||
+          isFitnessReminder ||
+          isFamilyDate ||
+          isChurchReminder;
 
         return (
           <div
@@ -39,7 +57,11 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                 className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                   item.priority === 'high'
                     ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
-                    : isCalendar
+                    : isCalendar ||
+                      isWeeklyReview ||
+                      isWritingReminder ||
+                      isFitnessReminder ||
+                      isFamilyDate
                     ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
                     : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
                 }`}
@@ -56,6 +78,22 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                     {isCalendar
                       ? 'Calendar Reminder'
+                      : isWeeklyReview
+                      ? 'Weekly Review'
+                      : isWritingReminder
+                      ? 'Writing Reminder'
+                      : isWorkoutReminder
+                      ? 'Workout Reminder'
+                      : isWeighInReminder
+                      ? 'Measurement Check-in'
+                      : isFamilyDate
+                      ? 'Family Date'
+                      : isPrayerReminder
+                      ? 'Prayer'
+                      : isDevotionReminder
+                      ? 'Devotions'
+                      : isChurchServing
+                      ? 'Church Serving'
                       : item.sourceType === 'digest'
                       ? 'Daily Summary'
                       : item.priority === 'high'
@@ -74,15 +112,15 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => isTask && onOpenTask(item)}
+                  onClick={() => canOpen && onOpenTask(item)}
                   className={`mt-0.5 text-left block w-full ${
-                    isTask ? 'hover:underline cursor-pointer' : 'cursor-default'
+                    canOpen ? 'hover:underline cursor-pointer' : 'cursor-default'
                   }`}
                 >
                   <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
-                    {item.title}
+                    {isPrayerReminder ? 'Time to pray' : item.title}
                   </div>
-                  {item.body && (
+                  {!isPrayerReminder && item.body && (
                     <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                       {item.body}
                     </div>
@@ -92,34 +130,78 @@ export const InAppReminderBanner: React.FC<InAppReminderBannerProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
-              {isTask && (
+              {isWeeklyReview ? (
                 <button
                   type="button"
                   onClick={() => onOpenTask(item)}
-                  className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
-                  Open
+                  Start Weekly Review
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onSnoozeOneHour(item)}
-                className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                Snooze 1h
-              </button>
-
-              {isTask && (
+              ) : isWritingReminder ? (
                 <button
                   type="button"
-                  onClick={() => onComplete(item)}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1"
+                  onClick={() => onOpenTask(item)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  Complete
+                  Open Writing
                 </button>
+              ) : isFitnessReminder ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(item)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                >
+                  Open Fitness
+                </button>
+              ) : isFamilyDate ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(item)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                >
+                  Open Family
+                </button>
+              ) : isChurchReminder ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenTask(item)}
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90"
+                >
+                  Open Church
+                </button>
+              ) : (
+                <>
+                  {isTask && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(item)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Open
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onSnoozeOneHour(item)}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    Snooze 1h
+                  </button>
+
+                  {isTask && (
+                    <button
+                      type="button"
+                      onClick={() => onComplete(item)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 inline-flex items-center gap-1"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      Complete
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </div>

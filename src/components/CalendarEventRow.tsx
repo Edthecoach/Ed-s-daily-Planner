@@ -5,6 +5,7 @@ import {
   MapPin,
   AlertTriangle,
   Check,
+  UserPlus,
 } from 'lucide-react';
 import { Area } from '../types/planner';
 import { CalendarEvent, CalendarMapping } from '../types/calendar';
@@ -22,7 +23,12 @@ interface CalendarEventRowProps {
   todayStr: string;
   isOverlapping?: boolean;
   showDate?: boolean;
+  unknownCoachingCandidate?: { guessedName: string } | null;
   onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
+  onCreateCoachingFromEvent?: (
+    event: CalendarEvent,
+    guessedName: string
+  ) => void;
 }
 
 export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
@@ -32,7 +38,9 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
   todayStr,
   isOverlapping = false,
   showDate = false,
+  unknownCoachingCandidate = null,
   onMakeTaskFromEvent,
+  onCreateCoachingFromEvent,
 }) => {
   const [creatingTask, setCreatingTask] = useState(false);
   const [createdFeedback, setCreatedFeedback] = useState(false);
@@ -120,8 +128,26 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
           </div>
         </div>
 
-        {/* Read-only actions: Make task from event & Open in Google Calendar */}
+        {/* Read-only actions: Create client/session, Make task, Open in Google Calendar */}
         <div className="flex items-center gap-1 shrink-0">
+          {unknownCoachingCandidate && onCreateCoachingFromEvent && (
+            <button
+              type="button"
+              onClick={() =>
+                onCreateCoachingFromEvent(
+                  event,
+                  unknownCoachingCandidate.guessedName
+                )
+              }
+              title="Create client or session from this event"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Create client or session</span>
+              <span className="md:hidden">Coaching</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleMakeTask}

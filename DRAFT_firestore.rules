@@ -52,6 +52,15 @@ service cloud.firestore {
           'quietHoursStart',
           'quietHoursEnd',
           'quietHoursAllowHighPriority',
+          'weeklyReviewEnabled',
+          'weeklyReviewDay',
+          'weeklyReviewTime',
+          'lastWeeklyReviewReminderDate',
+          'coachingAttentionDays',
+          'coachingNoteTemplate',
+          'coachingPinEnabled',
+          'coachingPinHash',
+          'coachingHideNamesInNotifications',
           'deviceTokens',
           'createdAt',
           'updatedAt'
@@ -74,6 +83,15 @@ service cloud.firestore {
         && (!('quietHoursStart' in data) || isValidTimeHHMM(data.quietHoursStart))
         && (!('quietHoursEnd' in data) || isValidTimeHHMM(data.quietHoursEnd))
         && (!('quietHoursAllowHighPriority' in data) || data.quietHoursAllowHighPriority is bool)
+        && (!('weeklyReviewEnabled' in data) || data.weeklyReviewEnabled is bool)
+        && (!('weeklyReviewDay' in data) || (data.weeklyReviewDay is int && data.weeklyReviewDay >= 0 && data.weeklyReviewDay <= 6))
+        && (!('weeklyReviewTime' in data) || isValidTimeHHMM(data.weeklyReviewTime))
+        && (!('lastWeeklyReviewReminderDate' in data) || data.lastWeeklyReviewReminderDate == null || isValidDateYMD(data.lastWeeklyReviewReminderDate))
+        && (!('coachingAttentionDays' in data) || (data.coachingAttentionDays is int && data.coachingAttentionDays >= 1 && data.coachingAttentionDays <= 365))
+        && (!('coachingNoteTemplate' in data) || (data.coachingNoteTemplate is string && data.coachingNoteTemplate.size() <= 4000))
+        && (!('coachingPinEnabled' in data) || data.coachingPinEnabled is bool)
+        && (!('coachingPinHash' in data) || data.coachingPinHash == null || (data.coachingPinHash is string && data.coachingPinHash.size() >= 1 && data.coachingPinHash.size() <= 128))
+        && (!('coachingHideNamesInNotifications' in data) || data.coachingHideNamesInNotifications is bool)
         && (!('deviceTokens' in data) || (data.deviceTokens is list && data.deviceTokens.size() <= 20 && (data.deviceTokens.size() == 0 || data.deviceTokens[0] is map)))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -116,13 +134,14 @@ service cloud.firestore {
 
     function isValidReminder(data) {
       return data.keys().hasAll(['id', 'ownerId', 'sourceType', 'taskId', 'calendarEventId', 'seriesId', 'ruleId', 'preset', 'title', 'priority', 'remindAt', 'status', 'sentAt', 'dispatchLockId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'sourceType', 'taskId', 'calendarEventId', 'seriesId', 'ruleId', 'preset', 'title', 'priority', 'remindAt', 'status', 'sentAt', 'dispatchLockId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'sourceType', 'taskId', 'calendarEventId', 'sessionId', 'seriesId', 'ruleId', 'preset', 'title', 'priority', 'remindAt', 'status', 'sentAt', 'dispatchLockId', 'createdAt', 'updatedAt'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.ownerId == request.auth.uid
-        && data.sourceType is string && data.sourceType.size() <= 24 && data.sourceType in ['task', 'calendar_event']
+        && data.sourceType is string && data.sourceType.size() <= 24 && data.sourceType in ['task', 'calendar_event', 'session']
         && (data.taskId == null || (data.taskId is string && data.taskId.size() >= 1 && data.taskId.size() <= 128 && data.taskId.matches('^[a-zA-Z0-9_\\-]+$')))
         && (data.calendarEventId == null || (data.calendarEventId is string && data.calendarEventId.size() >= 1 && data.calendarEventId.size() <= 128 && data.calendarEventId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('sessionId' in data) || data.sessionId == null || (data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$')))
         && (data.seriesId == null || (data.seriesId is string && data.seriesId.size() >= 1 && data.seriesId.size() <= 128 && data.seriesId.matches('^[a-zA-Z0-9_\\-]+$')))
         && data.ruleId is string && data.ruleId.size() >= 1 && data.ruleId.size() <= 64
         && data.preset is string && data.preset.size() <= 20 && data.preset in ['at_time', '10m_before', '30m_before', '1h_before', '1d_before', 'custom']
@@ -169,7 +188,7 @@ service cloud.firestore {
 
     function isValidTask(data) {
       return data.keys().hasAll(['id', 'ownerId', 'title', 'notes', 'areaId', 'parentId', 'status', 'dueDate', 'dueTime', 'priority', 'reminderAt', 'position', 'createdAt', 'updatedAt', 'completedAt'])
-        && data.keys().hasOnly(['id', 'ownerId', 'title', 'notes', 'areaId', 'parentId', 'status', 'dueDate', 'dueTime', 'priority', 'reminderAt', 'reminderRules', 'position', 'recurrence', 'seriesId', 'completedOccurrences', 'starredDate', 'createdAt', 'updatedAt', 'completedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'notes', 'areaId', 'parentId', 'status', 'dueDate', 'dueTime', 'priority', 'reminderAt', 'reminderRules', 'position', 'recurrence', 'seriesId', 'completedOccurrences', 'skippedDates', 'starredDate', 'clientId', 'sessionId', 'waitingOnClient', 'createdAt', 'updatedAt', 'completedAt'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.ownerId == request.auth.uid
@@ -177,7 +196,7 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 5000
         && (data.areaId == null || (data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')))
         && (data.parentId == null || (data.parentId is string && data.parentId.size() >= 1 && data.parentId.size() <= 128 && data.parentId.matches('^[a-zA-Z0-9_\\-]+$')))
-        && data.status is string && data.status.size() <= 16 && data.status in ['open', 'done']
+        && data.status is string && data.status.size() <= 16 && data.status in ['open', 'done', 'someday']
         && (data.dueDate == null || isValidDateYMD(data.dueDate))
         && (data.dueTime == null || isValidTimeHHMM(data.dueTime))
         && data.priority is string && data.priority.size() <= 16 && data.priority in ['none', 'low', 'medium', 'high']
@@ -187,10 +206,177 @@ service cloud.firestore {
         && (!('recurrence' in data) || data.recurrence == null || isValidRecurrence(data.recurrence))
         && (!('seriesId' in data) || data.seriesId == null || (data.seriesId is string && data.seriesId.size() >= 1 && data.seriesId.size() <= 128 && data.seriesId.matches('^[a-zA-Z0-9_\\-]+$')))
         && (!('completedOccurrences' in data) || data.completedOccurrences == null || (data.completedOccurrences is int && data.completedOccurrences >= 0 && data.completedOccurrences <= 100000))
+        && (!('skippedDates' in data) || data.skippedDates == null || (data.skippedDates is list && data.skippedDates.size() <= 50 && (data.skippedDates.size() == 0 || isValidDateYMD(data.skippedDates[0]))))
         && (!('starredDate' in data) || data.starredDate == null || isValidDateYMD(data.starredDate))
+        && (!('clientId' in data) || data.clientId == null || (data.clientId is string && data.clientId.size() >= 1 && data.clientId.size() <= 128 && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('sessionId' in data) || data.sessionId == null || (data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128 && data.sessionId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('waitingOnClient' in data) || data.waitingOnClient is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (data.completedAt == null || data.completedAt is timestamp);
+    }
+
+    function isValidReflections(r) {
+      return r is map
+        && r.keys().hasAll(['wentWell', 'didntGoWell', 'nextWeekFocus'])
+        && r.keys().hasOnly(['wentWell', 'didntGoWell', 'nextWeekFocus'])
+        && r.wentWell is string && r.wentWell.size() <= 3000
+        && r.didntGoWell is string && r.didntGoWell.size() <= 3000
+        && r.nextWeekFocus is string && r.nextWeekFocus.size() <= 3000;
+    }
+
+    function isValidWeeklyReview(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'weekStart', 'status', 'currentStep', 'stats', 'priorities', 'reflections', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'weekStart', 'status', 'currentStep', 'completedSteps', 'stats', 'priorities', 'prioritySnapshots', 'reflections', 'areaNotes', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && isValidDateYMD(data.weekStart)
+        && data.status is string && data.status.size() <= 16 && data.status in ['in-progress', 'complete']
+        && data.currentStep is int && data.currentStep >= 0 && data.currentStep <= 7
+        && (!('completedSteps' in data) || (data.completedSteps is list && data.completedSteps.size() <= 12 && (data.completedSteps.size() == 0 || (data.completedSteps[0] is string && data.completedSteps[0].size() <= 40))))
+        && data.stats is map
+        && data.priorities is list && data.priorities.size() <= 3 && (data.priorities.size() == 0 || (data.priorities[0] is string && data.priorities[0].size() >= 1 && data.priorities[0].size() <= 128))
+        && (!('prioritySnapshots' in data) || (data.prioritySnapshots is list && data.prioritySnapshots.size() <= 3 && (data.prioritySnapshots.size() == 0 || data.prioritySnapshots[0] is map)))
+        && isValidReflections(data.reflections)
+        && (!('areaNotes' in data) || data.areaNotes is map)
+        && (data.completedAt == null || data.completedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceProject(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'kind', 'title', 'summary', 'stage', 'targetDate', 'metricLabel', 'metricCurrent', 'metricTarget', 'milestones', 'notes', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'kind', 'title', 'summary', 'stage', 'targetDate', 'metricLabel', 'metricCurrent', 'metricTarget', 'milestones', 'notes', 'archived', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.kind is string && data.kind.size() <= 16 && data.kind in ['writing', 'learning', 'general']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.summary is string && data.summary.size() <= 2000
+        && data.stage is string && data.stage.size() <= 16 && data.stage in ['idea', 'outline', 'drafting', 'editing', 'completed', 'paused']
+        && (data.targetDate == null || isValidDateYMD(data.targetDate))
+        && data.metricLabel is string && data.metricLabel.size() >= 1 && data.metricLabel.size() <= 40
+        && (data.metricCurrent is int || data.metricCurrent is float) && data.metricCurrent >= 0 && data.metricCurrent <= 100000000
+        && (data.metricTarget is int || data.metricTarget is float) && data.metricTarget >= 0 && data.metricTarget <= 100000000
+        && data.milestones is list && data.milestones.size() <= 30 && (data.milestones.size() == 0 || data.milestones[0] is map)
+        && data.notes is string && data.notes.size() <= 5000
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingClient(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'name', 'roleOrFocus', 'status', 'cadence', 'nextSessionDate', 'goals', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'name', 'roleOrFocus', 'status', 'cadence', 'nextSessionDate', 'goals', 'notes', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.roleOrFocus is string && data.roleOrFocus.size() <= 200
+        && data.status is string && data.status.size() <= 16 && data.status in ['active', 'paused', 'completed']
+        && data.cadence is string && data.cadence.size() <= 80
+        && (data.nextSessionDate == null || isValidDateYMD(data.nextSessionDate))
+        && data.goals is string && data.goals.size() <= 2000
+        && data.notes is string && data.notes.size() <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'name', 'status', 'startDate', 'contactEmail', 'contactPhone', 'goals', 'notes', 'colorTag', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'name', 'status', 'startDate', 'contactEmail', 'contactPhone', 'goals', 'notes', 'colorTag', 'archived', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.status is string && data.status.size() <= 16 && data.status in ['active', 'paused', 'completed']
+        && (data.startDate == null || isValidDateYMD(data.startDate))
+        && data.contactEmail is string && data.contactEmail.size() <= 254
+        && data.contactPhone is string && data.contactPhone.size() <= 40
+        && data.goals is string && data.goals.size() <= 4000
+        && data.notes is string && data.notes.size() <= 10000
+        && data.colorTag is string && data.colorTag.size() >= 4 && data.colorTag.size() <= 32 && data.colorTag.matches('^#[0-9a-fA-F]{6}$')
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'clientId', 'date', 'startTime', 'duration', 'format', 'topic', 'notes', 'keyTakeaways', 'commitments', 'nextSteps', 'status', 'linkedCalendarEventId', 'recurrence', 'reminderPreset', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'clientId', 'date', 'startTime', 'duration', 'format', 'topic', 'notes', 'keyTakeaways', 'commitments', 'nextSteps', 'status', 'linkedCalendarEventId', 'recurrence', 'reminderPreset', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.clientId is string && data.clientId.size() >= 1 && data.clientId.size() <= 128 && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidDateYMD(data.date)
+        && (data.startTime == null || isValidTimeHHMM(data.startTime))
+        && (data.duration is int || data.duration is float) && data.duration >= 5 && data.duration <= 600
+        && data.format is string && data.format.size() <= 16 && data.format in ['in_person', 'phone', 'video']
+        && data.topic is string && data.topic.size() <= 200
+        && data.notes is string && data.notes.size() <= 20000
+        && data.keyTakeaways is string && data.keyTakeaways.size() <= 5000
+        && data.commitments is list && data.commitments.size() <= 30 && (data.commitments.size() == 0 || data.commitments[0] is map)
+        && data.nextSteps is list && data.nextSteps.size() <= 30 && (data.nextSteps.size() == 0 || data.nextSteps[0] is map)
+        && data.status is string && data.status.size() <= 16 && data.status in ['scheduled', 'completed', 'canceled', 'no_show']
+        && (data.linkedCalendarEventId == null || (data.linkedCalendarEventId is string && data.linkedCalendarEventId.size() >= 1 && data.linkedCalendarEventId.size() <= 128 && data.linkedCalendarEventId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && data.recurrence is string && data.recurrence.size() <= 16 && data.recurrence in ['none', 'weekly', 'biweekly', 'monthly']
+        && data.reminderPreset is string && data.reminderPreset.size() <= 20 && data.reminderPreset in ['none', '1h_before', 'evening_before']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachingSession(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'clientId', 'sessionDate', 'summary', 'wins', 'actionItems', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'clientId', 'sessionDate', 'summary', 'wins', 'actionItems', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.clientId is string && data.clientId.size() >= 1 && data.clientId.size() <= 128 && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidDateYMD(data.sessionDate)
+        && data.summary is string && data.summary.size() <= 3000
+        && data.wins is string && data.wins.size() <= 2000
+        && data.actionItems is list && data.actionItems.size() <= 20 && (data.actionItems.size() == 0 || data.actionItems[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFitnessLog(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'logDate', 'category', 'title', 'durationMinutes', 'intensity', 'exercises', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'logDate', 'category', 'title', 'durationMinutes', 'intensity', 'exercises', 'notes', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidDateYMD(data.logDate)
+        && data.category is string && data.category.size() <= 16 && data.category in ['strength', 'cardio', 'mobility', 'sport', 'walk', 'other']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && (data.durationMinutes is int || data.durationMinutes is float) && data.durationMinutes >= 0 && data.durationMinutes <= 1440
+        && data.intensity is string && data.intensity.size() <= 16 && data.intensity in ['easy', 'moderate', 'hard']
+        && data.exercises is list && data.exercises.size() <= 30 && (data.exercises.size() == 0 || data.exercises[0] is map)
+        && data.notes is string && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFitnessGoal(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'areaId', 'title', 'targetPerWeek', 'unit', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'areaId', 'title', 'targetPerWeek', 'unit', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.areaId is string && data.areaId.size() >= 1 && data.areaId.size() <= 128 && data.areaId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (data.targetPerWeek is int || data.targetPerWeek is float) && data.targetPerWeek >= 1 && data.targetPerWeek <= 10000
+        && data.unit is string && data.unit.size() <= 16 && data.unit in ['workouts', 'minutes', 'sessions']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // 1. User Settings Collection
@@ -215,7 +401,7 @@ service cloud.firestore {
         && (
           // Action: Update core planner settings
           incoming().diff(existing()).affectedKeys().hasOnly(['autoCompleteParent', 'seededAreas', 'themeMode', 'updatedAt']) ||
-          // Action: Update notification, digest, calendar reminder, and quiet-hours settings
+          // Action: Update notification, digest, calendar reminder, weekly review schedule, and quiet-hours settings
           incoming().diff(existing()).affectedKeys().hasOnly([
             'defaultReminderTime',
             'timezone',
@@ -228,6 +414,19 @@ service cloud.firestore {
             'quietHoursStart',
             'quietHoursEnd',
             'quietHoursAllowHighPriority',
+            'weeklyReviewEnabled',
+            'weeklyReviewDay',
+            'weeklyReviewTime',
+            'lastWeeklyReviewReminderDate',
+            'updatedAt'
+          ]) ||
+          // Action: Update coaching privacy, PIN lock, attention threshold, and note template settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'coachingAttentionDays',
+            'coachingNoteTemplate',
+            'coachingPinEnabled',
+            'coachingPinHash',
+            'coachingHideNamesInNotifications',
             'updatedAt'
           ]) ||
           // Action: Register or remove FCM device push tokens and refresh timezone
@@ -402,17 +601,284 @@ service cloud.firestore {
         && (
           // Action: Toggle completion status (with optional completedOccurrences update)
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'completedOccurrences', 'updatedAt']) ||
+          // Action: Move to Someday or restore from Someday to active with optional due date
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dueDate', 'starredDate', 'completedAt', 'updatedAt']) ||
           // Action: Quick assign or reschedule
           incoming().diff(existing()).affectedKeys().hasOnly(['areaId', 'dueDate', 'updatedAt']) ||
           // Action: Toggle Top 3 star for today
           incoming().diff(existing()).affectedKeys().hasOnly(['starredDate', 'updatedAt']) ||
           // Action: Manual drag/button reorder
           incoming().diff(existing()).affectedKeys().hasOnly(['position', 'updatedAt']) ||
-          // Action: Edit task details, reminder rules, or recurrence rules
-          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'areaId', 'status', 'dueDate', 'dueTime', 'priority', 'reminderAt', 'reminderRules', 'position', 'recurrence', 'seriesId', 'completedOccurrences', 'starredDate', 'completedAt', 'updatedAt'])
+          // Action: Edit task details, reminder rules, recurrence rules, or coaching links
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'areaId', 'status', 'dueDate', 'dueTime', 'priority', 'reminderAt', 'reminderRules', 'position', 'recurrence', 'seriesId', 'completedOccurrences', 'skippedDates', 'starredDate', 'clientId', 'sessionId', 'waitingOnClient', 'completedAt', 'updatedAt'])
         );
 
       allow delete: if isSignedIn() && isValidId(taskId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 7. Weekly Reviews Collection
+    match /weeklyReviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidWeeklyReview(incoming())
+        && incoming().id == reviewId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidWeeklyReview(incoming())
+        && isValidId(reviewId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().weekStart == existing().weekStart
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'currentStep', 'completedSteps', 'stats', 'priorities', 'prioritySnapshots', 'reflections', 'areaNotes', 'completedAt', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(reviewId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 8. Writing & Learning Projects Collection
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(projectId)
+        && isValidWorkspaceProject(incoming())
+        && incoming().id == projectId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidWorkspaceProject(incoming())
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'title', 'summary', 'stage', 'targetDate', 'metricLabel', 'metricCurrent', 'metricTarget', 'milestones', 'notes', 'archived', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['metricCurrent', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['milestones', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 9a. Private Coaching Clients Collection (strictly owner-only)
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().id == clientId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidClient(incoming())
+        && isValidId(clientId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update client profile, contact info, goals, notes, or status
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'startDate', 'contactEmail', 'contactPhone', 'goals', 'notes', 'colorTag', 'archived', 'updatedAt']) ||
+          // Action: Quick-save editable general notes or goals
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
+          // Action: Archive or restore client without deleting data
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt']) ||
+          // Action: Change client status
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 9b. Private Coaching Sessions Collection (strictly owner-only)
+    match /sessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidSession(incoming())
+        && incoming().id == sessionId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/clients/$(incoming().clientId))
+        && get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidSession(incoming())
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Full edit / quick-note update / link calendar event
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'startTime', 'duration', 'format', 'topic', 'notes', 'keyTakeaways', 'commitments', 'nextSteps', 'status', 'linkedCalendarEventId', 'recurrence', 'reminderPreset', 'updatedAt']) ||
+          // Action: Sync schedule fields automatically from linked Google Calendar event
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'startTime', 'duration', 'updatedAt']) ||
+          // Action: Update commitments or next steps when creating linked tasks
+          incoming().diff(existing()).affectedKeys().hasOnly(['commitments', 'nextSteps', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 9c. Legacy Coaching Clients Collection
+    match /coachingClients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(clientId)
+        && isValidCoachingClient(incoming())
+        && incoming().id == clientId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidCoachingClient(incoming())
+        && isValidId(clientId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'roleOrFocus', 'status', 'cadence', 'nextSessionDate', 'goals', 'notes', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['nextSessionDate', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(clientId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 10. Coaching Sessions Collection
+    match /coachingSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidCoachingSession(incoming())
+        && incoming().id == sessionId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid
+        && exists(/databases/$(database)/documents/coachingClients/$(incoming().clientId))
+        && get(/databases/$(database)/documents/coachingClients/$(incoming().clientId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidCoachingSession(incoming())
+        && isValidId(sessionId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().clientId == existing().clientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['sessionDate', 'summary', 'wins', 'actionItems', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['actionItems', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 11. Fitness Logs Collection
+    match /fitnessLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidFitnessLog(incoming())
+        && incoming().id == logId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidFitnessLog(incoming())
+        && isValidId(logId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['logDate', 'category', 'title', 'durationMinutes', 'intensity', 'exercises', 'notes', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 12. Fitness Goals Collection
+    match /fitnessGoals/{goalId} {
+      allow get: if isSignedIn() && isValidId(goalId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(goalId)
+        && isValidFitnessGoal(incoming())
+        && incoming().id == goalId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/areas/$(incoming().areaId))
+        && get(/databases/$(database)/documents/areas/$(incoming().areaId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn()
+        && isValidFitnessGoal(incoming())
+        && isValidId(goalId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().areaId == existing().areaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetPerWeek', 'unit', 'active', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(goalId) && existing().ownerId == request.auth.uid;
     }
   }
 }

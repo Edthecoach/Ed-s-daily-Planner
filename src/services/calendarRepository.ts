@@ -1,12 +1,19 @@
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
+  DocumentReference,
+  DocumentSnapshot,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
+  Query,
   query,
+  QuerySnapshot,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -112,24 +119,72 @@ class SyncTokenGoneError extends Error {
   }
 }
 
+function isFirestoreCode(err: unknown, codes: string[]): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  for (const target of codes) {
+    if (code === target || code === `firestore/${target}`) return true;
+    if (target === 'permission-denied' && /missing or insufficient permissions/i.test(msg)) {
+      return true;
+    }
+    if (target === 'not-found' && /no document to update/i.test(msg)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function getDocServerFirst(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
+}
+
+async function getDocsServerFirst(q: Query): Promise<QuerySnapshot> {
+  try {
+    return await getDocsFromServer(q);
+  } catch {
+    return await getDocs(q);
+  }
+}
+
+function sanitizeAreaId(areaId: string | null | undefined): string | null {
+  if (!areaId || typeof areaId !== 'string') return null;
+  const trimmed = areaId.trim();
+  if (trimmed.length >= 1 && trimmed.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 // ============================================================================
 // Google Calendar Authorization (Separate from basic sign-in)
 // ============================================================================
 
 export async function connectGoogleCalendar(
   uid: string
-): Promise<{ email: string | null; calendars: CalendarMapping[] }> {
+): Promise<{ uid: string; email: string | null; calendars: CalendarMapping[] }> {
   const provider = new GoogleAuthProvider();
   for (const scope of CALENDAR_OAUTH_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({ prompt: 'consent' });
+  const customParams: Record<string, string> = { prompt: 'consent' };
+  if (auth.currentUser?.email) {
+    customParams.login_hint = auth.currentUser.email;
+  }
+  provider.setCustomParameters(customParams);
 
   const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   if (!credential?.accessToken) {
     throw new Error('Could not obtain Google Calendar permission. Please try again.');
   }
+
+  // Always target the currently authenticated Firebase user so Firestore rules match request.auth.uid
+  const activeUid = result.user?.uid || auth.currentUser?.uid || uid;
 
   cachedCalendarAccessToken = credential.accessToken;
   notifyTokenChange();
@@ -140,7 +195,7 @@ export async function connectGoogleCalendar(
   const fetchedCalendars = await fetchGoogleCalendarsList(credential.accessToken, connectedEmail);
 
   // Merge with any existing stored calendar mappings & keyword rules
-  const existing = await getCalendarSettingsOnce(uid);
+  const existing = await getCalendarSettingsOnce(activeUid);
   const existingCalMap = new Map(
     (existing?.calendars || []).map((c) => [c.calendarId, c])
   );
@@ -159,7 +214,7 @@ export async function connectGoogleCalendar(
       return cal;
     });
 
-  await saveCalendarSettings(uid, {
+  await saveCalendarSettings(activeUid, {
     connected: true,
     connectedEmail,
     calendars: mergedCalendars,
@@ -167,7 +222,7 @@ export async function connectGoogleCalendar(
     lastSyncedAt: existing?.lastSyncedAt || null,
   });
 
-  return { email: connectedEmail, calendars: mergedCalendars };
+  return { uid: activeUid, email: connectedEmail, calendars: mergedCalendars };
 }
 
 async function fetchGoogleCalendarsList(
@@ -301,7 +356,7 @@ export function getDefaultCalendarSettings(uid: string): CalendarSettings {
 async function getCalendarSettingsOnce(uid: string): Promise<CalendarSettings | null> {
   const path = `calendarSettings/${uid}`;
   try {
-    const snap = await getDoc(doc(db, 'calendarSettings', uid));
+    const snap = await getDocServerFirst(doc(db, 'calendarSettings', uid));
     if (!snap.exists()) return null;
     const d = snap.data();
     return {
@@ -389,28 +444,47 @@ export async function saveCalendarSettings(
       ? Timestamp.fromDate(data.lastSyncedAt)
       : null;
 
+  const updatePayload = {
+    connected: Boolean(data.connected),
+    connectedEmail: data.connectedEmail ? data.connectedEmail.slice(0, 254) : null,
+    calendars: sanitizedCalendars,
+    keywordRules: sanitizedRules,
+    lastSyncedAt: lastSyncedValue,
+    updatedAt: serverTimestamp(),
+  };
+
+  const createPayload = {
+    uid,
+    ...updatePayload,
+    createdAt: serverTimestamp(),
+  };
+
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocServerFirst(ref);
     if (!snap.exists()) {
-      await setDoc(ref, {
-        uid,
-        connected: Boolean(data.connected),
-        connectedEmail: data.connectedEmail ? data.connectedEmail.slice(0, 254) : null,
-        calendars: sanitizedCalendars,
-        keywordRules: sanitizedRules,
-        lastSyncedAt: lastSyncedValue,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(ref, createPayload);
+      } catch (setErr) {
+        // Multi-tab race: document was created on server concurrently -> update instead
+        if (isFirestoreCode(setErr, ['permission-denied'])) {
+          const fresh = await getDocServerFirst(ref);
+          if (fresh.exists()) {
+            await updateDoc(ref, updatePayload);
+            return;
+          }
+        }
+        throw setErr;
+      }
     } else {
-      await updateDoc(ref, {
-        connected: Boolean(data.connected),
-        connectedEmail: data.connectedEmail ? data.connectedEmail.slice(0, 254) : null,
-        calendars: sanitizedCalendars,
-        keywordRules: sanitizedRules,
-        lastSyncedAt: lastSyncedValue,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(ref, updatePayload);
+      } catch (updateErr) {
+        if (isFirestoreCode(updateErr, ['not-found'])) {
+          await setDoc(ref, createPayload);
+          return;
+        }
+        throw updateErr;
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -462,19 +536,15 @@ export function subscribeToCalendarEvents(
 async function deleteEventsForCalendar(
   uid: string,
   calendarId: string
-): Promise<number> {
+): Promise<string[]> {
   const path = 'events';
   try {
-    const q = query(
-      collection(db, path),
-      where('ownerId', '==', uid),
-      limit(1000)
-    );
-    const snap = await getDocs(q);
+    const q = query(collection(db, path), where('ownerId', '==', uid));
+    const snap = await getDocsServerFirst(q);
     const matchingDocs = snap.docs.filter(
       (d) => d.data().calendarId === calendarId
     );
-    if (matchingDocs.length === 0) return 0;
+    if (matchingDocs.length === 0) return [];
 
     // Commit in chunks of 400 to respect Firestore batch limit (500)
     for (let i = 0; i < matchingDocs.length; i += 400) {
@@ -484,7 +554,7 @@ async function deleteEventsForCalendar(
       }
       await batch.commit();
     }
-    return matchingDocs.length;
+    return matchingDocs.map((d) => d.id);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -493,12 +563,8 @@ async function deleteEventsForCalendar(
 async function deleteAllUserSyncedEvents(uid: string): Promise<void> {
   const path = 'events';
   try {
-    const q = query(
-      collection(db, path),
-      where('ownerId', '==', uid),
-      limit(1000)
-    );
-    const snap = await getDocs(q);
+    const q = query(collection(db, path), where('ownerId', '==', uid));
+    const snap = await getDocsServerFirst(q);
     if (snap.empty) return;
     for (let i = 0; i < snap.docs.length; i += 400) {
       const batch = writeBatch(db);
@@ -705,6 +771,24 @@ async function fetchCalendarEventsPages(
   };
 }
 
+async function fetchAllExistingEventIds(
+  uid: string,
+  fallbackEvents: CalendarEvent[]
+): Promise<Set<string>> {
+  const ids = new Set<string>(fallbackEvents.map((e) => e.id));
+  try {
+    const snap = await getDocsServerFirst(
+      query(collection(db, 'events'), where('ownerId', '==', uid))
+    );
+    for (const docSnap of snap.docs) {
+      ids.add(docSnap.id);
+    }
+  } catch {
+    // Fall back to in-memory snapshot IDs if query fails; per-doc reconciliation handles races
+  }
+  return ids;
+}
+
 async function applySyncedEventsToFirestore(
   uid: string,
   calendarMapping: CalendarMapping,
@@ -715,17 +799,33 @@ async function applySyncedEventsToFirestore(
   let upsertedCount = 0;
   let deletedCount = 0;
 
+  const cleanCalendarId = String(calendarMapping.calendarId || '').trim().slice(0, 512);
+  if (!cleanCalendarId) {
+    return { upsertedCount: 0, deletedCount: 0 };
+  }
+
+  // Deduplicate raw items by deterministic Firestore docId (last occurrence wins)
+  const dedupedByDocId = new Map<string, GoogleCalendarEventRaw>();
+  for (const item of rawItems) {
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!rawId) continue;
+    const docId = buildEventDocId(uid, cleanCalendarId, rawId);
+    dedupedByDocId.set(docId, { ...item, id: rawId });
+  }
+
   type PendingOp =
     | { kind: 'delete'; id: string }
-    | { kind: 'create'; id: string; payload: Record<string, unknown> }
-    | { kind: 'update'; id: string; payload: Record<string, unknown> };
+    | {
+        kind: 'upsert';
+        mode: 'create' | 'update';
+        id: string;
+        createPayload: Record<string, unknown>;
+        updatePayload: Record<string, unknown>;
+      };
 
   const ops: PendingOp[] = [];
 
-  for (const item of rawItems) {
-    if (!item.id) continue;
-    const docId = buildEventDocId(uid, calendarMapping.calendarId, item.id);
-
+  for (const [docId, item] of dedupedByDocId.entries()) {
     // Deleted or cancelled events come back in results -> remove from Firestore store
     if (item.status === 'cancelled') {
       if (existingEventIds.has(docId)) {
@@ -737,76 +837,104 @@ async function applySyncedEventsToFirestore(
     }
 
     const allDay = Boolean(item.start?.date && !item.start?.dateTime);
-    const startVal = (item.start?.dateTime || item.start?.date || '').slice(0, 64);
-    const endVal = (item.end?.dateTime || item.end?.date || startVal).slice(0, 64);
-    if (!startVal) continue;
+    const startRaw =
+      typeof item.start?.dateTime === 'string' && item.start.dateTime
+        ? item.start.dateTime
+        : typeof item.start?.date === 'string'
+        ? item.start.date
+        : '';
+    const endRaw =
+      typeof item.end?.dateTime === 'string' && item.end.dateTime
+        ? item.end.dateTime
+        : typeof item.end?.date === 'string' && item.end.date
+        ? item.end.date
+        : startRaw;
 
-    const title = (item.summary || '(No title)').slice(0, 500);
-    const description = (item.description || '').slice(0, 5000);
-    const location = (item.location || '').slice(0, 500);
+    const startVal = startRaw.trim().slice(0, 64);
+    const endVal = (endRaw.trim() || startVal).slice(0, 64);
+    if (!startVal || !endVal) continue;
+
+    const title = (typeof item.summary === 'string' && item.summary ? item.summary : '(No title)').slice(0, 500);
+    const description = (typeof item.description === 'string' ? item.description : '').slice(0, 5000);
+    const location = (typeof item.location === 'string' ? item.location : '').slice(0, 500);
     const status: CalendarEventStatus =
       item.status === 'tentative' ? 'tentative' : 'confirmed';
-    const htmlLink = (item.htmlLink || '').slice(0, 1000);
-    const areaId = resolveEventAreaId(title, calendarMapping, keywordRules);
+    const htmlLink = (typeof item.htmlLink === 'string' ? item.htmlLink : '').slice(0, 1000);
+    const areaId = sanitizeAreaId(resolveEventAreaId(title, calendarMapping, keywordRules));
+    const googleEventId = item.id.slice(0, 512);
 
-    if (existingEventIds.has(docId)) {
-      ops.push({
-        kind: 'update',
-        id: docId,
-        payload: {
-          title,
-          description,
-          location,
-          start: startVal,
-          end: endVal,
-          allDay,
-          status,
-          htmlLink,
-          areaId,
-          updatedAt: serverTimestamp(),
-        },
-      });
-    } else {
-      ops.push({
-        kind: 'create',
-        id: docId,
-        payload: {
-          id: docId,
-          ownerId: uid,
-          googleEventId: item.id.slice(0, 512),
-          calendarId: calendarMapping.calendarId.slice(0, 512),
-          title,
-          description,
-          location,
-          start: startVal,
-          end: endVal,
-          allDay,
-          status,
-          htmlLink,
-          areaId,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-      });
-      existingEventIds.add(docId);
-    }
+    const updatePayload: Record<string, unknown> = {
+      title,
+      description,
+      location,
+      start: startVal,
+      end: endVal,
+      allDay,
+      status,
+      htmlLink,
+      areaId,
+      updatedAt: serverTimestamp(),
+    };
+
+    const createPayload: Record<string, unknown> = {
+      id: docId,
+      ownerId: uid,
+      googleEventId,
+      calendarId: cleanCalendarId,
+      ...updatePayload,
+      createdAt: serverTimestamp(),
+    };
+
+    const exists = existingEventIds.has(docId);
+    ops.push({
+      kind: 'upsert',
+      mode: exists ? 'update' : 'create',
+      id: docId,
+      createPayload,
+      updatePayload,
+    });
+    existingEventIds.add(docId);
     upsertedCount++;
   }
 
-  // Commit in chunks of 400
+  // Commit in chunks of 400; if a multi-tab race or stale cache causes permission-denied / not-found,
+  // reconcile each op in that chunk against server state so create vs update always matches Firestore.
   for (let i = 0; i < ops.length; i += 400) {
+    const chunk = ops.slice(i, i + 400);
     const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + 400)) {
+    for (const op of chunk) {
       const ref = doc(db, 'events', op.id);
       if (op.kind === 'delete') {
         batch.delete(ref);
-      } else if (op.kind === 'create') {
-        batch.set(ref, op.payload);
+      } else if (op.mode === 'create') {
+        batch.set(ref, op.createPayload);
       } else {
-        batch.update(ref, op.payload);
+        batch.update(ref, op.updatePayload);
       }
     }
-    await batch.commit();
+
+    try {
+      await batch.commit();
+    } catch (batchErr) {
+      if (!isFirestoreCode(batchErr, ['permission-denied', 'not-found'])) {
+        throw batchErr;
+      }
+
+      // Reconcile chunk item-by-item against authoritative server existence
+      for (const op of chunk) {
+        const ref = doc(db, 'events', op.id);
+        const snap = await getDocServerFirst(ref);
+        if (op.kind === 'delete') {
+          if (snap.exists()) {
+            await deleteDoc(ref);
+          }
+        } else if (snap.exists()) {
+          await updateDoc(ref, op.updatePayload);
+        } else {
+          await setDoc(ref, op.createPayload);
+        }
+      }
+    }
   }
 
   return { upsertedCount, deletedCount };
@@ -818,7 +946,31 @@ async function applySyncedEventsToFirestore(
  * - Handles 410 Gone by clearing that calendar's stored events + syncToken and retrying with a full sync.
  * - Returns tokenExpired=true if the in-memory OAuth token is missing or expired (401).
  */
+const activeCalendarSyncPromises = new Map<string, Promise<CalendarSyncResult>>();
+
 export async function syncAllEnabledCalendars(
+  uid: string,
+  settings: CalendarSettings,
+  existingEvents: CalendarEvent[]
+): Promise<CalendarSyncResult> {
+  const existingInFlight = activeCalendarSyncPromises.get(uid);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const runPromise = runSyncAllEnabledCalendarsInternal(
+    uid,
+    settings,
+    existingEvents
+  ).finally(() => {
+    activeCalendarSyncPromises.delete(uid);
+  });
+
+  activeCalendarSyncPromises.set(uid, runPromise);
+  return runPromise;
+}
+
+async function runSyncAllEnabledCalendarsInternal(
   uid: string,
   settings: CalendarSettings,
   existingEvents: CalendarEvent[]
@@ -833,6 +985,24 @@ export async function syncAllEnabledCalendars(
       upsertedCount: 0,
       deletedCount: 0,
       tokenExpired: true,
+    };
+  }
+
+  if (!auth.currentUser) {
+    return {
+      syncedCalendars: 0,
+      upsertedCount: 0,
+      deletedCount: 0,
+      tokenExpired: true,
+    };
+  }
+
+  if (auth.currentUser.uid !== uid) {
+    return {
+      syncedCalendars: 0,
+      upsertedCount: 0,
+      deletedCount: 0,
+      error: 'Your signed-in Google account changed. Please reconnect Google Calendar.',
     };
   }
 
@@ -857,7 +1027,7 @@ export async function syncAllEnabledCalendars(
     return { syncedCalendars: 0, upsertedCount: 0, deletedCount: 0 };
   }
 
-  const existingEventIds = new Set(existingEvents.map((e) => e.id));
+  const existingEventIds = await fetchAllExistingEventIds(uid, existingEvents);
   const updatedCalendars = [...settings.calendars];
   let totalUpserted = 0;
   let totalDeleted = 0;
@@ -879,8 +1049,11 @@ export async function syncAllEnabledCalendars(
       } catch (err) {
         if (err instanceof SyncTokenGoneError) {
           // 410 Gone: Clear that calendar's stored events and syncToken, then run a full sync again
-          const clearedCount = await deleteEventsForCalendar(uid, cal.calendarId);
-          totalDeleted += clearedCount;
+          const clearedIds = await deleteEventsForCalendar(uid, cal.calendarId);
+          totalDeleted += clearedIds.length;
+          for (const id of clearedIds) {
+            existingEventIds.delete(id);
+          }
           for (const ev of existingEvents) {
             if (ev.calendarId === cal.calendarId) {
               existingEventIds.delete(ev.id);

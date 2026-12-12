@@ -1,10 +1,18 @@
 import {
   collection,
+  deleteDoc,
   doc,
+  DocumentReference,
+  DocumentSnapshot,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   where,
@@ -25,6 +33,9 @@ import {
   computeCalendarEventReminderUtcDate,
   computeTaskReminderUtcDate,
 } from '../utils/reminderUtils';
+import { Client, Session } from '../coaching/types';
+import { formatSessionNotificationTitle } from '../coaching/coachingUtils';
+import { addLocalDays as addDays } from '../utils/recurrence';
 
 function toDateOrNull(val: unknown): Date | null {
   if (!val) return null;
@@ -40,6 +51,27 @@ function makeSafeDocId(raw: string): string {
   }
   const cleanPrefix = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
   return `rem_${cleanPrefix}_${hash.toString(36)}`.slice(0, 128);
+}
+
+function isFirestorePermissionOrNotFound(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    code === 'not-found' ||
+    code === 'firestore/not-found' ||
+    /missing or insufficient permissions|no document to update/i.test(msg)
+  );
+}
+
+async function getDocServerFirst(ref: DocumentReference): Promise<DocumentSnapshot> {
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
 }
 
 export function subscribeToReminders(
@@ -64,6 +96,9 @@ export function subscribeToReminders(
           sourceType: (d.sourceType as ReminderSourceType) || 'task',
           taskId: d.taskId ?? null,
           calendarEventId: d.calendarEventId ?? null,
+          sessionId: d.sessionId ?? null,
+          familyDateId: d.familyDateId ?? null,
+          serviceRoleId: d.serviceRoleId ?? null,
           seriesId: d.seriesId ?? null,
           ruleId: d.ruleId || 'default',
           preset: (d.preset as ReminderOffsetPreset) || 'at_time',
@@ -361,24 +396,97 @@ export async function syncCalendarEventReminders(
   existingReminders: ReminderRecord[],
   prefs: NotificationPreferences
 ): Promise<void> {
-  const existingCalReminders = existingReminders.filter(
-    (r) => r.sourceType === 'calendar_event'
-  );
+  // Fetch authoritative server calendar reminders so we never call batch.set() on an existing doc
+  const existingById = new Map<string, ReminderRecord>();
+  for (const r of existingReminders) {
+    if (r.sourceType === 'calendar_event') {
+      existingById.set(r.id, r);
+    }
+  }
+
+  try {
+    const serverSnap = await getDocsFromServer(
+      query(collection(db, 'reminders'), where('ownerId', '==', uid))
+    );
+    for (const docSnap of serverSnap.docs) {
+      const d = docSnap.data();
+      if (d.sourceType !== 'calendar_event') continue;
+      existingById.set(docSnap.id, {
+        id: d.id || docSnap.id,
+        ownerId: d.ownerId,
+        sourceType: 'calendar_event',
+        taskId: d.taskId ?? null,
+        calendarEventId: d.calendarEventId ?? null,
+        sessionId: d.sessionId ?? null,
+        seriesId: d.seriesId ?? null,
+        ruleId: d.ruleId || 'default',
+        preset: (d.preset as ReminderOffsetPreset) || 'at_time',
+        title: d.title || '',
+        priority: (d.priority as TaskPriority) || 'none',
+        remindAt: toDateOrNull(d.remindAt) || new Date(),
+        status: (d.status as ReminderStatus) || 'pending',
+        sentAt: toDateOrNull(d.sentAt),
+        dispatchLockId: d.dispatchLockId ?? null,
+        createdAt: toDateOrNull(d.createdAt),
+        updatedAt: toDateOrNull(d.updatedAt),
+      });
+    }
+  } catch {
+    // Offline fallback: use existingReminders passed from snapshot
+    try {
+      const cacheSnap = await getDocs(
+        query(collection(db, 'reminders'), where('ownerId', '==', uid))
+      );
+      for (const docSnap of cacheSnap.docs) {
+        const d = docSnap.data();
+        if (d.sourceType !== 'calendar_event' || existingById.has(docSnap.id)) continue;
+        existingById.set(docSnap.id, {
+          id: d.id || docSnap.id,
+          ownerId: d.ownerId,
+          sourceType: 'calendar_event',
+          taskId: d.taskId ?? null,
+          calendarEventId: d.calendarEventId ?? null,
+          sessionId: d.sessionId ?? null,
+          seriesId: d.seriesId ?? null,
+          ruleId: d.ruleId || 'default',
+          preset: (d.preset as ReminderOffsetPreset) || 'at_time',
+          title: d.title || '',
+          priority: (d.priority as TaskPriority) || 'none',
+          remindAt: toDateOrNull(d.remindAt) || new Date(),
+          status: (d.status as ReminderStatus) || 'pending',
+          sentAt: toDateOrNull(d.sentAt),
+          dispatchLockId: d.dispatchLockId ?? null,
+          createdAt: toDateOrNull(d.createdAt),
+          updatedAt: toDateOrNull(d.updatedAt),
+        });
+      }
+    } catch {
+      // Ignore fallback cache read failure
+    }
+  }
+
+  const existingCalReminders = Array.from(existingById.values());
 
   const leadMinutes = prefs.calendarReminderMinutes;
   const nowMs = Date.now();
   const horizonMs = nowMs + 30 * 24 * 60 * 60 * 1000;
 
-  const ops: Array<{
-    type: 'set' | 'update' | 'delete';
-    id: string;
-    data?: Record<string, unknown>;
-  }> = [];
+  type ReminderOp =
+    | { type: 'delete'; id: string }
+    | {
+        type: 'upsert';
+        mode: 'set' | 'update';
+        id: string;
+        createData: Record<string, unknown>;
+        updateData: Record<string, unknown>;
+      };
+
+  const opsById = new Map<string, ReminderOp>();
 
   if (!leadMinutes || leadMinutes <= 0) {
     for (const rem of existingCalReminders) {
       if (rem.status === 'pending') {
-        ops.push({ type: 'delete', id: rem.id });
+        opsById.set(rem.id, { type: 'delete', id: rem.id });
       }
     }
   } else {
@@ -389,7 +497,6 @@ export async function syncCalendarEventReminders(
         ? '30m_before'
         : '1h_before';
 
-    const existingById = new Map(existingCalReminders.map((r) => [r.id, r]));
     const activeDesiredIds = new Set<string>();
 
     for (const ev of events) {
@@ -411,85 +518,563 @@ export async function syncCalendarEventReminders(
       const cleanTitle = (ev.title || 'Calendar event').trim().slice(0, 500);
       const existing = existingById.get(reminderId);
 
+      const createData: Record<string, unknown> = {
+        id: reminderId,
+        ownerId: uid,
+        sourceType: 'calendar_event',
+        taskId: null,
+        calendarEventId: ev.id,
+        seriesId: null,
+        ruleId: `cal_${leadMinutes}m`,
+        preset,
+        title: cleanTitle,
+        priority: 'none',
+        remindAt: Timestamp.fromDate(remindDate),
+        status: 'pending',
+        sentAt: null,
+        dispatchLockId: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      const timeChanged =
+        !existing || Math.abs(existing.remindAt.getTime() - remindMs) > 30_000;
+      const metaChanged =
+        !existing || existing.title !== cleanTitle || existing.preset !== preset;
+
+      const updateData: Record<string, unknown> = {
+        title: cleanTitle,
+        priority: 'none',
+        preset,
+        seriesId: null,
+        remindAt: Timestamp.fromDate(remindDate),
+        status: timeChanged ? 'pending' : existing.status,
+        sentAt: timeChanged
+          ? null
+          : existing?.sentAt
+          ? Timestamp.fromDate(existing.sentAt)
+          : null,
+        dispatchLockId: timeChanged ? null : existing?.dispatchLockId ?? null,
+        updatedAt: serverTimestamp(),
+      };
+
       if (!existing) {
-        ops.push({
-          type: 'set',
+        opsById.set(reminderId, {
+          type: 'upsert',
+          mode: 'set',
           id: reminderId,
-          data: {
-            id: reminderId,
-            ownerId: uid,
-            sourceType: 'calendar_event',
-            taskId: null,
-            calendarEventId: ev.id,
-            seriesId: null,
-            ruleId: `cal_${leadMinutes}m`,
-            preset,
-            title: cleanTitle,
-            priority: 'none',
-            remindAt: Timestamp.fromDate(remindDate),
-            status: 'pending',
-            sentAt: null,
-            dispatchLockId: null,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          },
+          createData,
+          updateData,
         });
-      } else {
-        const timeChanged =
-          Math.abs(existing.remindAt.getTime() - remindMs) > 30_000;
-        const metaChanged =
-          existing.title !== cleanTitle || existing.preset !== preset;
-        if (timeChanged || metaChanged) {
-          ops.push({
-            type: 'update',
-            id: reminderId,
-            data: {
-              title: cleanTitle,
-              priority: 'none',
-              preset,
-              seriesId: null,
-              remindAt: Timestamp.fromDate(remindDate),
-              status: timeChanged ? 'pending' : existing.status,
-              sentAt: timeChanged
-                ? null
-                : existing.sentAt
-                ? Timestamp.fromDate(existing.sentAt)
-                : null,
-              dispatchLockId: timeChanged ? null : existing.dispatchLockId,
-              updatedAt: serverTimestamp(),
-            },
-          });
-        }
+      } else if (timeChanged || metaChanged) {
+        opsById.set(reminderId, {
+          type: 'upsert',
+          mode: 'update',
+          id: reminderId,
+          createData,
+          updateData,
+        });
       }
     }
 
     // Remove pending reminders for deleted, moved-past, or cancelled events
     for (const rem of existingCalReminders) {
       if (rem.status === 'pending' && !activeDesiredIds.has(rem.id)) {
-        ops.push({ type: 'delete', id: rem.id });
+        opsById.set(rem.id, { type: 'delete', id: rem.id });
       }
     }
   }
 
+  const ops = Array.from(opsById.values());
   if (ops.length === 0) return;
 
   try {
     const CHUNK = 400;
     for (let i = 0; i < ops.length; i += CHUNK) {
+      const chunk = ops.slice(i, i + CHUNK);
       const batch = writeBatch(db);
-      for (const op of ops.slice(i, i + CHUNK)) {
+      for (const op of chunk) {
         const ref = doc(db, 'reminders', op.id);
-        if (op.type === 'set' && op.data) {
-          batch.set(ref, op.data);
-        } else if (op.type === 'update' && op.data) {
-          batch.update(ref, op.data);
-        } else if (op.type === 'delete') {
+        if (op.type === 'delete') {
           batch.delete(ref);
+        } else if (op.mode === 'set') {
+          batch.set(ref, op.createData);
+        } else {
+          batch.update(ref, op.updateData);
         }
       }
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (batchErr) {
+        if (!isFirestorePermissionOrNotFound(batchErr)) {
+          throw batchErr;
+        }
+        for (const op of chunk) {
+          const ref = doc(db, 'reminders', op.id);
+          const snap = await getDocServerFirst(ref);
+          if (op.type === 'delete') {
+            if (snap.exists()) await deleteDoc(ref);
+          } else if (snap.exists()) {
+            await updateDoc(ref, op.updateData);
+          } else {
+            await setDoc(ref, op.createData);
+          }
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'reminders');
   }
 }
+
+function computeCoachingSessionReminderDate(session: Session): Date | null {
+  if (session.status !== 'scheduled' || session.reminderPreset === 'none') {
+    return null;
+  }
+  const [y, m, d] = session.date.split('-').map(Number);
+  if (!y || !m || !d) return null;
+
+  if (session.reminderPreset === 'evening_before') {
+    const prevYmd = addDays(session.date, -1);
+    const [py, pm, pd] = prevYmd.split('-').map(Number);
+    return new Date(py, pm - 1, pd, 19, 0, 0, 0);
+  }
+
+  // '1h_before'
+  const [hh, mm] =
+    session.startTime && /^\d{2}:\d{2}$/.test(session.startTime)
+      ? session.startTime.split(':').map(Number)
+      : [9, 0];
+  const sessionStart = new Date(y, m - 1, d, hh, mm, 0, 0);
+  return new Date(sessionStart.getTime() - 60 * 60 * 1000);
+}
+
+/**
+ * Creates, updates, or deletes the reminder document for a scheduled coaching session.
+ * Respects privacy rules: first name only by default, or no name when `hideNames` is enabled.
+ */
+export async function syncReminderForCoachingSession(
+  uid: string,
+  session: Session,
+  client: Client | null | undefined,
+  prefs: NotificationPreferences,
+  hideNames: boolean,
+  existingReminders: ReminderRecord[]
+): Promise<void> {
+  const reminderId = makeSafeDocId(`${uid}_sess_${session.id}`);
+  const existing = existingReminders.find((r) => r.id === reminderId);
+  const rawDate = computeCoachingSessionReminderDate(session);
+
+  try {
+    if (!rawDate) {
+      if (existing) {
+        await deleteDoc(doc(db, 'reminders', reminderId));
+      }
+      return;
+    }
+
+    const { effectiveDate } = applyQuietHours(rawDate, prefs, 'none');
+    const title = formatSessionNotificationTitle(
+      client?.name,
+      hideNames,
+      session.startTime
+    ).slice(0, 500);
+    const preset: ReminderOffsetPreset =
+      session.reminderPreset === 'evening_before' ? '1d_before' : '1h_before';
+
+    const ref = doc(db, 'reminders', reminderId);
+    const serverSnap = await getDocServerFirst(ref);
+
+    if (!serverSnap.exists()) {
+      await setDoc(ref, {
+        id: reminderId,
+        ownerId: uid,
+        sourceType: 'session',
+        taskId: null,
+        calendarEventId: null,
+        sessionId: session.id,
+        seriesId: null,
+        ruleId: `session_${session.reminderPreset}`,
+        preset,
+        title,
+        priority: 'none',
+        remindAt: Timestamp.fromDate(effectiveDate),
+        status: 'pending',
+        sentAt: null,
+        dispatchLockId: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = serverSnap.data();
+      const existingRemindDate = toDateOrNull(existingData?.remindAt);
+      const timeChanged =
+        !existingRemindDate ||
+        Math.abs(existingRemindDate.getTime() - effectiveDate.getTime()) > 30_000;
+      const shouldRearm =
+        timeChanged && effectiveDate.getTime() > Date.now() - 60_000;
+
+      if (timeChanged || existingData?.title !== title || existingData?.preset !== preset) {
+        await updateDoc(ref, {
+          title,
+          priority: 'none',
+          preset,
+          seriesId: null,
+          remindAt: Timestamp.fromDate(effectiveDate),
+          status: shouldRearm ? 'pending' : existingData?.status || 'pending',
+          sentAt: shouldRearm ? null : existingData?.sentAt ?? null,
+          dispatchLockId: shouldRearm ? null : existingData?.dispatchLockId ?? null,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `reminders/${reminderId}`);
+  }
+}
+
+export async function refreshCoachingSessionReminderTitles(
+  uid: string,
+  sessions: Session[],
+  clients: Client[],
+  prefs: NotificationPreferences,
+  hideNames: boolean,
+  existingReminders: ReminderRecord[]
+): Promise<void> {
+  const clientMap = new Map(clients.map((c) => [c.id, c]));
+  const pendingSessions = sessions.filter(
+    (s) => s.status === 'scheduled' && s.reminderPreset !== 'none'
+  );
+  for (const s of pendingSessions) {
+    await syncReminderForCoachingSession(
+      uid,
+      s,
+      clientMap.get(s.clientId),
+      prefs,
+      hideNames,
+      existingReminders
+    );
+  }
+}
+
+export async function deleteRemindersForSessionIds(
+  sessionIds: string[],
+  existingReminders: ReminderRecord[]
+): Promise<void> {
+  if (sessionIds.length === 0) return;
+  const idSet = new Set(sessionIds);
+  const targets = existingReminders.filter(
+    (r) =>
+      r.sourceType === 'session' &&
+      r.sessionId !== null &&
+      idSet.has(r.sessionId)
+  );
+  if (targets.length === 0) return;
+
+  try {
+    const batch = writeBatch(db);
+    for (const rem of targets) {
+      batch.delete(doc(db, 'reminders', rem.id));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'reminders');
+  }
+}
+
+export interface FamilyDateReminderScheduleItem {
+  key: string; // deterministic ID key e.g. person_<id>_bday or fdate_<id>
+  familyDateId: string | null;
+  title: string;
+  occurrenceDate: string; // YYYY-MM-DD
+  remindWeekBefore: boolean;
+  remindOnDay: boolean;
+}
+
+/**
+ * Syncs pending push/in-app reminders for upcoming Family dates (1 week before & on the day)
+ * into the existing `/reminders` collection.
+ */
+export async function syncFamilyDateReminders(
+  uid: string,
+  items: FamilyDateReminderScheduleItem[],
+  existingReminders: ReminderRecord[],
+  prefs: NotificationPreferences
+): Promise<void> {
+  const existingMap = new Map<string, ReminderRecord>();
+  for (const r of existingReminders) {
+    if (r.sourceType === 'family_date') {
+      existingMap.set(r.id, r);
+    }
+  }
+
+  const desiredIds = new Set<string>();
+  const [defH, defM] = (prefs.defaultReminderTime || '08:00')
+    .split(':')
+    .map(Number);
+  const hour = Number.isFinite(defH) ? Math.min(23, Math.max(0, defH)) : 8;
+  const minute = Number.isFinite(defM) ? Math.min(59, Math.max(0, defM)) : 0;
+  const nowMs = Date.now();
+
+  const batch = writeBatch(db);
+  let opCount = 0;
+
+  for (const item of items) {
+    const slots: Array<{
+      ruleId: string;
+      preset: ReminderOffsetPreset;
+      dateYmd: string;
+      title: string;
+    }> = [];
+
+    if (item.remindWeekBefore) {
+      slots.push({
+        ruleId: 'fdate_7d',
+        preset: 'custom',
+        dateYmd: addDays(item.occurrenceDate, -7),
+        title: `In 1 week: ${item.title}`,
+      });
+    }
+    if (item.remindOnDay) {
+      slots.push({
+        ruleId: 'fdate_day',
+        preset: 'at_time',
+        dateYmd: item.occurrenceDate,
+        title: `Today: ${item.title}`,
+      });
+    }
+
+    for (const slot of slots) {
+      const [y, m, d] = slot.dateYmd.split('-').map(Number);
+      if (!y || !m || !d) continue;
+      const rawDate = new Date(y, m - 1, d, hour, minute, 0, 0);
+      const { effectiveDate } = applyQuietHours(rawDate, prefs, 'none');
+      if (effectiveDate.getTime() < nowMs - 24 * 60 * 60 * 1000) continue;
+
+      const reminderId = makeSafeDocId(`${uid}_fdate_${item.key}_${slot.ruleId}`);
+      desiredIds.add(reminderId);
+      const cleanTitle = slot.title.trim().slice(0, 500);
+      const existing = existingMap.get(reminderId);
+
+      if (!existing) {
+        batch.set(doc(db, 'reminders', reminderId), {
+          id: reminderId,
+          ownerId: uid,
+          sourceType: 'family_date',
+          taskId: null,
+          calendarEventId: null,
+          sessionId: null,
+          familyDateId: item.familyDateId ?? null,
+          seriesId: null,
+          ruleId: slot.ruleId,
+          preset: slot.preset,
+          title: cleanTitle,
+          priority: 'none',
+          remindAt: Timestamp.fromDate(effectiveDate),
+          status: 'pending',
+          sentAt: null,
+          dispatchLockId: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opCount++;
+      } else {
+        const timeChanged =
+          Math.abs(existing.remindAt.getTime() - effectiveDate.getTime()) > 30_000;
+        const shouldRearm =
+          timeChanged && effectiveDate.getTime() > nowMs - 60_000;
+        if (timeChanged || existing.title !== cleanTitle) {
+          batch.update(doc(db, 'reminders', reminderId), {
+            title: cleanTitle,
+            priority: 'none',
+            preset: slot.preset,
+            seriesId: null,
+            remindAt: Timestamp.fromDate(effectiveDate),
+            status: shouldRearm ? 'pending' : existing.status,
+            sentAt: shouldRearm
+              ? null
+              : existing.sentAt
+              ? Timestamp.fromDate(existing.sentAt)
+              : null,
+            dispatchLockId: shouldRearm ? null : existing.dispatchLockId,
+            updatedAt: serverTimestamp(),
+          });
+          opCount++;
+        }
+      }
+    }
+  }
+
+  for (const rem of existingMap.values()) {
+    if (rem.status === 'pending' && !desiredIds.has(rem.id)) {
+      batch.delete(doc(db, 'reminders', rem.id));
+      opCount++;
+    }
+  }
+
+  if (opCount > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'reminders');
+    }
+  }
+}
+
+export interface ChurchServingReminderItem {
+  roleId: string;
+  roleTitle: string;
+  ministry: string;
+  date: string; // YYYY-MM-DD
+  startTime: string | null; // HH:MM
+}
+
+/**
+ * Syncs day-before (6:00 PM) and morning-of (7:30 AM or 1 hour before startTime)
+ * reminders for scheduled Church serving dates over the next 21 days.
+ */
+export async function syncChurchServingReminders(
+  uid: string,
+  upcomingItems: ChurchServingReminderItem[],
+  existingReminders: ReminderRecord[],
+  prefs: NotificationPreferences
+): Promise<void> {
+  const existingMap = new Map<string, ReminderRecord>();
+  for (const r of existingReminders) {
+    if (r.sourceType === 'church_serving') {
+      existingMap.set(r.id, r);
+    }
+  }
+
+  const desiredIds = new Set<string>();
+  const nowMs = Date.now();
+  const horizonMs = nowMs + 21 * 24 * 60 * 60 * 1000;
+
+  const batch = writeBatch(db);
+  let opCount = 0;
+
+  for (const item of upcomingItems) {
+    const [y, m, d] = item.date.split('-').map(Number);
+    if (!y || !m || !d) continue;
+
+    // 1) Day before at 18:00
+    const eveYmd = addDays(item.date, -1);
+    const [ey, em, ed] = eveYmd.split('-').map(Number);
+    const eveRaw = new Date(ey, em - 1, ed, 18, 0, 0, 0);
+
+    // 2) Morning of at 07:30 (or 1 hour earlier if startTime is earlier than 08:30)
+    let morningHour = 7;
+    let morningMin = 30;
+    if (item.startTime) {
+      const [sh, sm] = item.startTime.split(':').map(Number);
+      if (Number.isFinite(sh) && Number.isFinite(sm)) {
+        const startMins = sh * 60 + sm;
+        const morningTarget = Math.min(7 * 60 + 30, Math.max(5 * 60, startMins - 60));
+        morningHour = Math.floor(morningTarget / 60);
+        morningMin = morningTarget % 60;
+      }
+    }
+    const morningRaw = new Date(y, m - 1, d, morningHour, morningMin, 0, 0);
+
+    const roleLabel = item.ministry
+      ? `${item.roleTitle} (${item.ministry})`
+      : item.roleTitle;
+
+    const slots: Array<{
+      ruleId: string;
+      preset: ReminderOffsetPreset;
+      rawDate: Date;
+      title: string;
+    }> = [
+      {
+        ruleId: 'serving_eve',
+        preset: '1d_before',
+        rawDate: eveRaw,
+        title: `Serving tomorrow: ${roleLabel}`,
+      },
+      {
+        ruleId: 'serving_day',
+        preset: 'at_time',
+        rawDate: morningRaw,
+        title: `Serving today: ${roleLabel}`,
+      },
+    ];
+
+    for (const slot of slots) {
+      const { effectiveDate } = applyQuietHours(slot.rawDate, prefs, 'none');
+      const ms = effectiveDate.getTime();
+      if (ms < nowMs - 60_000 || ms > horizonMs) continue;
+
+      const reminderId = makeSafeDocId(
+        `${uid}_serving_${item.roleId}_${item.date}_${slot.ruleId}`
+      );
+      desiredIds.add(reminderId);
+      const cleanTitle = slot.title.trim().slice(0, 500);
+      const existing = existingMap.get(reminderId);
+
+      if (!existing) {
+        batch.set(doc(db, 'reminders', reminderId), {
+          id: reminderId,
+          ownerId: uid,
+          sourceType: 'church_serving',
+          taskId: null,
+          calendarEventId: null,
+          sessionId: null,
+          familyDateId: null,
+          serviceRoleId: item.roleId,
+          seriesId: null,
+          ruleId: slot.ruleId,
+          preset: slot.preset,
+          title: cleanTitle,
+          priority: 'none',
+          remindAt: Timestamp.fromDate(effectiveDate),
+          status: 'pending',
+          sentAt: null,
+          dispatchLockId: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        opCount++;
+      } else {
+        const timeChanged =
+          Math.abs(existing.remindAt.getTime() - ms) > 30_000;
+        const shouldRearm = timeChanged && ms > nowMs - 60_000;
+        if (timeChanged || existing.title !== cleanTitle) {
+          batch.update(doc(db, 'reminders', reminderId), {
+            title: cleanTitle,
+            priority: 'none',
+            preset: slot.preset,
+            seriesId: null,
+            remindAt: Timestamp.fromDate(effectiveDate),
+            status: shouldRearm ? 'pending' : existing.status,
+            sentAt: shouldRearm
+              ? null
+              : existing.sentAt
+              ? Timestamp.fromDate(existing.sentAt)
+              : null,
+            dispatchLockId: shouldRearm ? null : existing.dispatchLockId,
+            updatedAt: serverTimestamp(),
+          });
+          opCount++;
+        }
+      }
+    }
+  }
+
+  for (const rem of existingMap.values()) {
+    if (rem.status === 'pending' && !desiredIds.has(rem.id)) {
+      batch.delete(doc(db, 'reminders', rem.id));
+      opCount++;
+    }
+  }
+
+  if (opCount > 0) {
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'reminders');
+    }
+  }
+}
+
+

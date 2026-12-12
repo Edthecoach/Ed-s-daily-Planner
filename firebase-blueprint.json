@@ -100,6 +100,190 @@
           "type": "boolean",
           "description": "When true, high-priority task reminders break through quiet hours."
         },
+        "weeklyReviewEnabled": {
+          "type": "boolean",
+          "description": "Whether the weekly review push reminder notification is enabled."
+        },
+        "weeklyReviewDay": {
+          "type": "number",
+          "description": "Day of week (0=Sunday..6=Saturday) for the weekly review reminder and Today banner (default 5 = Friday)."
+        },
+        "weeklyReviewTime": {
+          "type": "string",
+          "description": "HH:MM local time for the weekly review reminder notification (default 16:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastWeeklyReviewReminderDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent weekly review reminder (for Cloud Function idempotency), or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "coachingAttentionDays": {
+          "type": "number",
+          "description": "Number of days without a session before an active coaching client is flagged as needing attention (default 21)."
+        },
+        "coachingNoteTemplate": {
+          "type": "string",
+          "description": "Editable session note template for the Coaching module.",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "coachingPinEnabled": {
+          "type": "boolean",
+          "description": "Whether a PIN lock is required to open the Coaching area (default false)."
+        },
+        "coachingPinHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the Coaching area PIN lock, or null when disabled.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "coachingHideNamesInNotifications": {
+          "type": "boolean",
+          "description": "When true, hides client names completely from notifications and push alerts (default false; first name only when off)."
+        },
+        "projectStallDays": {
+          "type": "number",
+          "description": "Days without a completed task before an active project shows a stalled badge (default 14)."
+        },
+        "writingDailyWordGoal": {
+          "type": "number",
+          "description": "Default daily word count goal for Writing Projects (default 500)."
+        },
+        "writingReminderEnabled": {
+          "type": "boolean",
+          "description": "Whether the daily writing reminder notification is enabled (automatically skipped once daily goal is met)."
+        },
+        "writingReminderTime": {
+          "type": "string",
+          "description": "HH:MM local time for the daily writing reminder (default 08:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastWritingReminderDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent daily writing reminder, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "writingRestDays": {
+          "type": "array",
+          "description": "YYYY-MM-DD dates marked as writing rest days so they do not break the writing streak (max 120)."
+        },
+        "learningWeeklyStudyGoalMinutes": {
+          "type": "number",
+          "description": "Weekly study time goal in minutes for Learning Projects (default 300)."
+        },
+        "learningReviewPromptsEnabled": {
+          "type": "boolean",
+          "description": "When true, completing a learning milestone creates follow-up review tasks in 3 days and 14 days."
+        },
+        "fitnessDistanceUnit": {
+          "type": "string",
+          "description": "Preferred distance unit for Fitness workouts and goals.",
+          "enum": ["mi", "km"]
+        },
+        "fitnessWeightUnit": {
+          "type": "string",
+          "description": "Preferred weight unit for Fitness strength sets and body measurements.",
+          "enum": ["lb", "kg"]
+        },
+        "fitnessWeeklyWorkoutsGoal": {
+          "type": "number",
+          "description": "Weekly workouts goal for Fitness (default 4)."
+        },
+        "fitnessWeeklyMinutesGoal": {
+          "type": "number",
+          "description": "Weekly active minutes goal for Fitness (default 150)."
+        },
+        "fitnessWeeklyDistanceGoal": {
+          "type": "number",
+          "description": "Weekly distance target in user's selected unit (default 10)."
+        },
+        "fitnessMeasurementFields": {
+          "type": "object",
+          "description": "Toggle map enabling/disabling optional body measurement fields (weight, waist, bloodPressure, restingHeartRate)."
+        },
+        "fitnessMeasurementTargets": {
+          "type": "object",
+          "description": "Optional target values for weight, waist, and restingHeartRate trend charts."
+        },
+        "fitnessWorkoutReminderEnabled": {
+          "type": "boolean",
+          "description": "Whether the daily workout reminder is enabled (auto-skips if workout already logged today)."
+        },
+        "fitnessWorkoutReminderTime": {
+          "type": "string",
+          "description": "HH:MM local time for daily workout reminder (default 07:00).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastFitnessWorkoutReminderDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent daily workout reminder, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "fitnessWeighInReminderEnabled": {
+          "type": "boolean",
+          "description": "Whether the optional weekly weigh-in reminder is enabled (off by default)."
+        },
+        "fitnessWeighInReminderDay": {
+          "type": "number",
+          "description": "Day of week (0=Sun..6=Sat) for weekly weigh-in reminder (default 1 = Monday)."
+        },
+        "fitnessWeighInReminderTime": {
+          "type": "string",
+          "description": "HH:MM local time for weekly weigh-in reminder (default 07:30).",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{2}:[0-9]{2}$"
+        },
+        "lastFitnessWeighInReminderDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent weekly weigh-in reminder, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "searchExcludePrayer": {
+          "type": "boolean",
+          "description": "When true, excludes Prayer requests from Global Search results."
+        },
+        "searchExcludeCoaching": {
+          "type": "boolean",
+          "description": "When true, excludes Coaching clients and session notes from Global Search results."
+        },
+        "backupReminderEnabled": {
+          "type": "boolean",
+          "description": "When true, sends a monthly reminder to download a JSON backup (off by default)."
+        },
+        "lastBackupDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the most recent full JSON backup export, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "lastBackupReminderDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD of the last sent monthly backup reminder, or null.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the first-run quick setup wizard has been completed."
+        },
         "deviceTokens": {
           "type": "array",
           "description": "Registered FCM Web Push device tokens with device label and last-seen timestamp (max 20)."
@@ -314,19 +498,26 @@
         },
         "sourceType": {
           "type": "string",
-          "description": "Whether the reminder belongs to a task or a synced calendar event.",
-          "enum": ["task", "calendar_event"]
+          "description": "Whether the reminder belongs to a task, a synced calendar event, or a scheduled coaching session.",
+          "enum": ["task", "calendar_event", "session"]
         },
         "taskId": {
           "type": "string",
-          "description": "Referenced task ID, or null for calendar event reminders.",
+          "description": "Referenced task ID, or null for calendar event / session reminders.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "calendarEventId": {
           "type": "string",
-          "description": "Referenced calendar event ID, or null for task reminders.",
+          "description": "Referenced calendar event ID, or null for task / session reminders.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Referenced coaching session ID, or null for task / calendar event reminders.",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
@@ -456,8 +647,8 @@
         },
         "type": {
           "type": "string",
-          "description": "Module classification for future domain expansions.",
-          "enum": ["list", "projects", "coaching", "fitness"]
+          "description": "Module classification for area workspaces.",
+          "enum": ["list", "projects", "coaching", "fitness", "home", "family"]
         },
         "archived": {
           "type": "boolean",
@@ -534,8 +725,8 @@
         },
         "status": {
           "type": "string",
-          "description": "Completion state of the task.",
-          "enum": ["open", "done"]
+          "description": "Completion or deferral state of the task.",
+          "enum": ["open", "done", "someday"]
         },
         "dueDate": {
           "type": "string",
@@ -585,12 +776,68 @@
           "type": "number",
           "description": "Count of completed occurrences in a recurring series."
         },
+        "skippedDates": {
+          "type": "array",
+          "description": "YYYY-MM-DD dates where a recurring occurrence was intentionally skipped so it is not counted as missed."
+        },
         "starredDate": {
           "type": "string",
           "description": "YYYY-MM-DD date string if starred as Top 3 for that day, or null.",
           "minLength": 10,
           "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "clientId": {
+          "type": "string",
+          "description": "Optional linked Coaching client ID, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Optional linked Coaching session ID, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "waitingOnClient": {
+          "type": "boolean",
+          "description": "When true, marks a Coaching client commitment task as waiting on client."
+        },
+        "projectId": {
+          "type": "string",
+          "description": "Optional linked Writing or Learning Project ID, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "milestoneId": {
+          "type": "string",
+          "description": "Optional linked Project Milestone ID, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workoutTemplateId": {
+          "type": "string",
+          "description": "Optional linked Fitness WorkoutTemplate ID for planned workout tasks, or null.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fitnessWorkoutType": {
+          "type": "string",
+          "description": "Optional planned workout type for Fitness plan tasks, or null.",
+          "enum": ["strength", "run", "walk", "bike", "swim", "mobility", "sports", "other"]
+        },
+        "fitnessDurationMinutes": {
+          "type": "number",
+          "description": "Optional planned workout duration in minutes for Fitness plan tasks."
+        },
+        "fitnessPlanDay": {
+          "type": "number",
+          "description": "Optional day of week (0=Sun..6=Sat) linking a recurring Fitness task to the weekly workout schedule."
         },
         "createdAt": {
           "type": "string",
@@ -625,6 +872,776 @@
         "updatedAt",
         "completedAt"
       ]
+    },
+    "WeeklyReview": {
+      "title": "WeeklyReview",
+      "description": "Guided 8-step weekly review record per user per Monday-to-Sunday week.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weekStart": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["in-progress", "complete"] },
+        "currentStep": { "type": "number" },
+        "completedSteps": { "type": "array", "items": { "type": "string" } },
+        "stats": { "type": "object" },
+        "priorities": { "type": "array", "items": { "type": "string" } },
+        "prioritySnapshots": { "type": "array", "items": { "type": "object" } },
+        "reflections": { "type": "object" },
+        "areaNotes": { "type": "object" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "weekStart",
+        "status",
+        "currentStep",
+        "stats",
+        "priorities",
+        "reflections",
+        "completedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceProject": {
+      "title": "WorkspaceProject",
+      "description": "Writing or Learning project tracked inside a projects-type Area with status, milestones, chapters, resources, word/completion progress, and next action.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["writing", "learning", "general"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["idea", "planning", "active", "paused", "done"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "targetDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "color": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "nextAction": { "type": "string", "maxLength": 300 },
+        "milestones": { "type": "array", "items": { "type": "object" } },
+        "writingType": { "type": "string", "enum": ["book", "article", "blog", "sermon_talk", "devotional", "other"] },
+        "targetWordCount": { "type": "number" },
+        "currentWordCount": { "type": "number" },
+        "dailyWordGoal": { "type": "number" },
+        "chapters": { "type": "array", "items": { "type": "object" } },
+        "learningType": { "type": "string", "enum": ["course", "book", "skill", "certification", "other"] },
+        "sourceUrl": { "type": "string", "maxLength": 1000 },
+        "completionMode": { "type": "string", "enum": ["auto", "manual"] },
+        "manualCompletionPercent": { "type": "number" },
+        "resources": { "type": "array", "items": { "type": "object" } },
+        "budget": { "type": "number" },
+        "spent": { "type": "number" },
+        "expenses": { "type": "array", "items": { "type": "object" } },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "stage": { "type": "string", "enum": ["idea", "outline", "drafting", "editing", "completed", "paused"] },
+        "metricLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "metricCurrent": { "type": "number" },
+        "metricTarget": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "kind",
+        "title",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WordLog": {
+      "title": "WordLog",
+      "description": "Writing word-count entry logged by date, project, word count, and optional minutes spent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "words": { "type": "number" },
+        "minutes": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "projectId", "date", "words", "minutes", "notes", "createdAt", "updatedAt"]
+    },
+    "StudyLog": {
+      "title": "StudyLog",
+      "description": "Learning study session log entry with date, minutes studied, project link, and notes on what was learned.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "minutes": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "projectId", "date", "minutes", "notes", "createdAt", "updatedAt"]
+    },
+    "WritingIdea": {
+      "title": "WritingIdea",
+      "description": "Quick writing note, quote, or idea stored in a project or the global Writing ideas inbox.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 5000 },
+        "kind": { "type": "string", "enum": ["idea", "quote", "note"] },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "projectId", "title", "content", "kind", "archived", "createdAt", "updatedAt"]
+    },
+    "CoachingClient": {
+      "title": "CoachingClient",
+      "description": "Coaching client profile managed within a coaching-type Area.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roleOrFocus": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "paused", "completed"] },
+        "cadence": { "type": "string", "maxLength": 80 },
+        "nextSessionDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "goals": { "type": "string", "maxLength": 2000 },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "name",
+        "roleOrFocus",
+        "status",
+        "cadence",
+        "nextSessionDate",
+        "goals",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CoachingSession": {
+      "title": "CoachingSession",
+      "description": "Logged coaching session notes, wins, and follow-up action items tied to a client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "summary": { "type": "string", "maxLength": 3000 },
+        "wins": { "type": "string", "maxLength": 2000 },
+        "actionItems": { "type": "array", "items": { "type": "object" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "clientId",
+        "sessionDate",
+        "summary",
+        "wins",
+        "actionItems",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FitnessLog": {
+      "title": "FitnessLog",
+      "description": "Workout or training session entry with duration, intensity, exercises, and notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "logDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "category": { "type": "string", "enum": ["strength", "cardio", "mobility", "sport", "walk", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "durationMinutes": { "type": "number" },
+        "intensity": { "type": "string", "enum": ["easy", "moderate", "hard"] },
+        "exercises": { "type": "array", "items": { "type": "object" } },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "logDate",
+        "category",
+        "title",
+        "durationMinutes",
+        "intensity",
+        "exercises",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Private coaching client profile with contact info, status, goals, general notes, color tag, and archive flag.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "paused", "completed"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "goals": { "type": "string", "maxLength": 4000 },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "colorTag": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "name",
+        "status",
+        "startDate",
+        "contactEmail",
+        "contactPhone",
+        "goals",
+        "notes",
+        "colorTag",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "Private coaching session record with schedule, format, topic, notes, key takeaways, commitments, next steps, and optional calendar event link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "duration": { "type": "number" },
+        "format": { "type": "string", "enum": ["in_person", "phone", "video"] },
+        "topic": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 20000 },
+        "keyTakeaways": { "type": "string", "maxLength": 5000 },
+        "commitments": { "type": "array", "items": { "type": "object" } },
+        "nextSteps": { "type": "array", "items": { "type": "object" } },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "canceled", "no_show"] },
+        "linkedCalendarEventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recurrence": { "type": "string", "enum": ["none", "weekly", "biweekly", "monthly"] },
+        "reminderPreset": { "type": "string", "enum": ["none", "1h_before", "evening_before"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "clientId",
+        "date",
+        "startTime",
+        "duration",
+        "format",
+        "topic",
+        "notes",
+        "keyTakeaways",
+        "commitments",
+        "nextSteps",
+        "status",
+        "linkedCalendarEventId",
+        "recurrence",
+        "reminderPreset",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FitnessGoal": {
+      "title": "FitnessGoal",
+      "description": "Weekly fitness target (workouts, minutes, miles, or sessions per week).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetPerWeek": { "type": "number" },
+        "unit": { "type": "string", "enum": ["workouts", "minutes", "sessions"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "areaId",
+        "title",
+        "targetPerWeek",
+        "unit",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Workout": {
+      "title": "Workout",
+      "description": "Logged workout session with type, duration, intensity, how I felt (1-5), optional distance/calories/heart rate, and strength exercises.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "type": { "type": "string", "enum": ["strength", "run", "walk", "bike", "swim", "mobility", "sports", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "duration": { "type": "number" },
+        "intensity": { "type": "string", "enum": ["easy", "moderate", "hard"] },
+        "feeling": { "type": "number" },
+        "distance": { "type": "number" },
+        "distanceUnit": { "type": "string", "enum": ["mi", "km"] },
+        "calories": { "type": "number" },
+        "avgHeartRate": { "type": "number" },
+        "exercises": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "templateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plannedTaskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "date", "type", "title", "duration", "intensity", "feeling", "distance", "distanceUnit", "calories", "avgHeartRate", "exercises", "notes", "templateId", "plannedTaskId", "createdAt", "updatedAt"]
+    },
+    "WorkoutTemplate": {
+      "title": "WorkoutTemplate",
+      "description": "Reusable workout template for quick starting or weekly planning.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": { "type": "string", "enum": ["strength", "run", "walk", "bike", "swim", "mobility", "sports", "other"] },
+        "duration": { "type": "number" },
+        "intensity": { "type": "string", "enum": ["easy", "moderate", "hard"] },
+        "distance": { "type": "number" },
+        "distanceUnit": { "type": "string", "enum": ["mi", "km"] },
+        "exercises": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "type", "duration", "intensity", "distance", "distanceUnit", "exercises", "notes", "createdAt", "updatedAt"]
+    },
+    "BodyMeasurement": {
+      "title": "BodyMeasurement",
+      "description": "Private owner-only body measurement entry with optional weight, waist, blood pressure, resting heart rate, and notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "weight": { "type": "number" },
+        "weightUnit": { "type": "string", "enum": ["lb", "kg"] },
+        "waist": { "type": "number" },
+        "waistUnit": { "type": "string", "enum": ["in", "cm"] },
+        "bpSystolic": { "type": "number" },
+        "bpDiastolic": { "type": "number" },
+        "restingHeartRate": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "date", "weight", "weightUnit", "waist", "waistUnit", "bpSystolic", "bpDiastolic", "restingHeartRate", "notes", "createdAt", "updatedAt"]
+    },
+    "FitnessWeeklyPlan": {
+      "title": "FitnessWeeklyPlan",
+      "description": "Weekly Mon-Sun workout schedule per Fitness area.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "days": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "days", "createdAt", "updatedAt"]
+    },
+    "MaintenanceItem": {
+      "title": "MaintenanceItem",
+      "description": "Home or vehicle recurring maintenance schedule with interval, mileage interval, completion history, and annual cost tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["hvac", "plumbing", "vehicle", "yard", "appliances", "safety", "seasonal", "other"] },
+        "intervalValue": { "type": "number" },
+        "intervalUnit": { "type": "string", "enum": ["days", "weeks", "months", "years"] },
+        "lastDone": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "nextDue": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "cost": { "type": "number" },
+        "vendor": { "type": "string", "maxLength": 200 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "mileageInterval": { "type": "number" },
+        "lastMileage": { "type": "number" },
+        "nextDueMileage": { "type": "number" },
+        "history": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "category", "intervalValue", "intervalUnit", "lastDone", "nextDue", "notes", "cost", "vendor", "vehicleId", "mileageInterval", "lastMileage", "nextDueMileage", "history", "archived", "createdAt", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Household vehicle record with year, odometer mileage, and service history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "year": { "type": "number" },
+        "mileage": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "serviceHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "name", "year", "mileage", "notes", "serviceHistory", "createdAt", "updatedAt"]
+    },
+    "HomeList": {
+      "title": "HomeList",
+      "description": "Simple household checklist (Groceries, Hardware, Gift ideas, Packing) with check-off and optional repeating reset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["groceries", "hardware", "gifts", "packing", "custom"] },
+        "isRepeating": { "type": "boolean" },
+        "items": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "kind", "isRepeating", "items", "createdAt", "updatedAt"]
+    },
+    "Person": {
+      "title": "Person",
+      "description": "Strictly owner-only private family/friend profile with dates, contact frequency, private notes, gift ideas, and contact log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationship": { "type": "string", "maxLength": 80 },
+        "birthday": { "type": "string" },
+        "birthdayYearKnown": { "type": "boolean" },
+        "anniversary": { "type": "string" },
+        "anniversaryYearKnown": { "type": "boolean" },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "address": { "type": "string", "maxLength": 400 },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "giftIdeas": { "type": "array" },
+        "contactFrequency": { "type": "string", "enum": ["weekly", "monthly", "quarterly", "none"] },
+        "lastContacted": { "type": "string" },
+        "contactSnoozedUntil": { "type": "string" },
+        "contactLog": { "type": "array" },
+        "remindBirthdayWeekBefore": { "type": "boolean" },
+        "remindBirthdayOnDay": { "type": "boolean" },
+        "remindAnniversaryWeekBefore": { "type": "boolean" },
+        "remindAnniversaryOnDay": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "name", "relationship", "birthday", "birthdayYearKnown", "anniversary", "anniversaryYearKnown", "contactPhone", "contactEmail", "address", "notes", "giftIdeas", "contactFrequency", "lastContacted", "contactSnoozedUntil", "contactLog", "remindBirthdayWeekBefore", "remindBirthdayOnDay", "remindAnniversaryWeekBefore", "remindAnniversaryOnDay", "archived", "createdAt", "updatedAt"]
+    },
+    "FamilyDate": {
+      "title": "FamilyDate",
+      "description": "Custom family date (graduation, memorial, tradition, etc.) with optional yearly repeat and reminder preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "yearKnown": { "type": "boolean" },
+        "repeatYearly": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["birthday", "anniversary", "milestone", "memorial", "tradition", "other"] },
+        "personId": { "type": "string" },
+        "remindWeekBefore": { "type": "boolean" },
+        "remindOnDay": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "date", "yearKnown", "repeatYearly", "kind", "personId", "remindWeekBefore", "remindOnDay", "notes", "createdAt", "updatedAt"]
+    },
+    "FamilyPlan": {
+      "title": "FamilyPlan",
+      "description": "Family trip, gathering, or event plan backed by a linked parent task so subtasks serve as its checklist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "endDate": { "type": "string" },
+        "involvedPeople": { "type": "array" },
+        "location": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "linkedTaskId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "date", "endDate", "involvedPeople", "location", "notes", "linkedTaskId", "createdAt", "updatedAt"]
+    },
+    "Preparation": {
+      "title": "Preparation",
+      "description": "Sermon, Bible study, Sunday school lesson, or talk preparation record with pipeline status, structured sections, drag-ordered outline, rehearsal timer, delivery reflections, and linked checklist task.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "type": { "type": "string", "enum": ["sermon", "bible_study", "sunday_school", "talk", "other"] },
+        "dateDelivered": { "type": "string" },
+        "audience": { "type": "string", "maxLength": 160 },
+        "scripturePassages": { "type": "string", "maxLength": 400 },
+        "theme": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["idea", "researching", "outlining", "drafting", "ready", "delivered"] },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "archived": { "type": "boolean" },
+        "seriesId": { "type": "string" },
+        "seriesWeek": { "type": "number" },
+        "passageContext": { "type": "string", "maxLength": 15000 },
+        "keyPoints": { "type": "string", "maxLength": 15000 },
+        "outlineItems": { "type": "array" },
+        "illustrations": { "type": "string", "maxLength": 15000 },
+        "application": { "type": "string", "maxLength": 15000 },
+        "closing": { "type": "string", "maxLength": 10000 },
+        "resources": { "type": "string", "maxLength": 10000 },
+        "targetMinutes": { "type": "number" },
+        "lastRehearsalSeconds": { "type": "number" },
+        "rehearsalCount": { "type": "number" },
+        "deliveryReflections": { "type": "string", "maxLength": 10000 },
+        "deliveryFeedback": { "type": "string", "maxLength": 10000 },
+        "reuseDecision": { "type": "string", "enum": ["use_again", "revise"] },
+        "reuseNotes": { "type": "string", "maxLength": 4000 },
+        "linkedTaskId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "type", "dateDelivered", "audience", "scripturePassages", "theme", "status", "notes", "archived", "seriesId", "seriesWeek", "passageContext", "keyPoints", "outlineItems", "illustrations", "application", "closing", "resources", "targetMinutes", "lastRehearsalSeconds", "rehearsalCount", "deliveryReflections", "deliveryFeedback", "reuseDecision", "reuseNotes", "linkedTaskId", "createdAt", "updatedAt"]
+    },
+    "ChurchSeries": {
+      "title": "ChurchSeries",
+      "description": "Sermon or teaching series grouping preparations across planned weeks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "startDate": { "type": "string" },
+        "plannedWeeks": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "description", "startDate", "plannedWeeks", "archived", "createdAt", "updatedAt"]
+    },
+    "PrayerRequest": {
+      "title": "PrayerRequest",
+      "description": "Strictly owner-only private prayer request with category, answered log, and prayed dates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "details": { "type": "string", "maxLength": 6000 },
+        "personOrGroup": { "type": "string", "maxLength": 160 },
+        "linkedPersonId": { "type": "string" },
+        "category": { "type": "string", "enum": ["family", "church", "personal", "community", "world"] },
+        "status": { "type": "string", "enum": ["active", "answered", "archived"] },
+        "dateAdded": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dateAnswered": { "type": "string" },
+        "answerNote": { "type": "string", "maxLength": 4000 },
+        "prayedDates": { "type": "array" },
+        "lastPrayedDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "details", "personOrGroup", "linkedPersonId", "category", "status", "dateAdded", "dateAnswered", "answerNote", "prayedDates", "lastPrayedDate", "createdAt", "updatedAt"]
+    },
+    "ServiceRole": {
+      "title": "ServiceRole",
+      "description": "Church serving role with specific dates or repeating schedule, contact, notes, and linked calendar events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ministry": { "type": "string", "maxLength": 160 },
+        "scheduleMode": { "type": "string", "enum": ["dates", "weekly", "biweekly", "monthly_nth", "both"] },
+        "specificDates": { "type": "array" },
+        "weekday": { "type": "number" },
+        "nthWeeks": { "type": "array" },
+        "startDate": { "type": "string" },
+        "startTime": { "type": "string" },
+        "contact": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "linkedCalendarEventIds": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "ministry", "scheduleMode", "specificDates", "weekday", "nthWeeks", "startDate", "startTime", "contact", "notes", "linkedCalendarEventIds", "archived", "createdAt", "updatedAt"]
+    },
+    "ChurchRecurringEvent": {
+      "title": "ChurchRecurringEvent",
+      "description": "Recurring church gathering or meeting with attendance log and streak tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "cadence": { "type": "string", "enum": ["weekly", "biweekly", "monthly"] },
+        "weekday": { "type": "number" },
+        "startTime": { "type": "string" },
+        "attendanceLog": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "cadence", "weekday", "startTime", "attendanceLog", "archived", "createdAt", "updatedAt"]
+    },
+    "ChurchMeeting": {
+      "title": "ChurchMeeting",
+      "description": "Church committee or group meeting with agenda, notes, and action items that convert into Church tasks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "groupName": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string" },
+        "agenda": { "type": "string", "maxLength": 6000 },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "actionItems": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "groupName", "date", "startTime", "agenda", "notes", "actionItems", "createdAt", "updatedAt"]
+    },
+    "DevotionLog": {
+      "title": "DevotionLog",
+      "description": "Daily devotion reading entry storing only passage references and the user's own notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "passageRead": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "completed": { "type": "boolean" },
+        "planId": { "type": "string" },
+        "planDayIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "date", "passageRead", "notes", "completed", "planId", "planDayIndex", "createdAt", "updatedAt"]
+    },
+    "DevotionPlan": {
+      "title": "DevotionPlan",
+      "description": "Personal Bible reading schedule storing only dates and passage references.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mode": { "type": "string", "enum": ["book", "custom"] },
+        "startDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "bookName": { "type": "string", "maxLength": 80 },
+        "chaptersPerDay": { "type": "number" },
+        "skipWeekends": { "type": "boolean" },
+        "entries": { "type": "array" },
+        "active": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "areaId", "title", "mode", "startDate", "bookName", "chaptersPerDay", "skipWeekends", "entries", "active", "archived", "createdAt", "updatedAt"]
+    },
+    "TrashItem": {
+      "title": "TrashItem",
+      "description": "Soft-deleted task, project, or writing note retained for 30 days before permanent removal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["task", "project", "note"] },
+        "originalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "areaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "payloadJson": { "type": "string", "minLength": 2, "maxLength": 45000 },
+        "deletedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "itemType", "originalId", "title", "areaId", "payloadJson", "deletedAt", "expiresAt"]
     }
   },
   "firestore": {
@@ -632,7 +1649,7 @@
       "schema": {
         "$ref": "#/entities/UserSettings"
       },
-      "description": "Per-user settings, area seeding flag, notification preferences, quiet hours, digests, and FCM device push tokens keyed by Firebase Auth UID."
+      "description": "Per-user settings, area seeding flag, notification preferences, quiet hours, digests, coaching settings, and FCM device push tokens keyed by Firebase Auth UID."
     },
     "/calendarSettings/{userId}": {
       "schema": {
@@ -650,7 +1667,7 @@
       "schema": {
         "$ref": "#/entities/Reminder"
       },
-      "description": "Scheduled push and in-app reminders for tasks and timed Google Calendar events."
+      "description": "Scheduled push and in-app reminders for tasks, timed Google Calendar events, and coaching sessions."
     },
     "/areas/{areaId}": {
       "schema": {
@@ -663,6 +1680,156 @@
         "$ref": "#/entities/Task"
       },
       "description": "Top-level tasks and single-level subtasks owned by the user."
+    },
+    "/weeklyReviews/{reviewId}": {
+      "schema": {
+        "$ref": "#/entities/WeeklyReview"
+      },
+      "description": "Guided weekly review progress, reflections, and historical snapshots owned by the user."
+    },
+    "/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/WorkspaceProject"
+      },
+      "description": "Writing and Learning projects with status, milestones, chapters, resources, word/completion progress, and next action."
+    },
+    "/wordLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/WordLog"
+      },
+      "description": "Daily writing word-count logs owned by the user."
+    },
+    "/studyLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/StudyLog"
+      },
+      "description": "Learning study-time logs owned by the user."
+    },
+    "/writingIdeas/{ideaId}": {
+      "schema": {
+        "$ref": "#/entities/WritingIdea"
+      },
+      "description": "Writing ideas, notes, and quotes stored per project or in the global Writing ideas inbox."
+    },
+    "/clients/{clientId}": {
+      "schema": {
+        "$ref": "#/entities/Client"
+      },
+      "description": "Private coaching client profiles strictly scoped to the owning user."
+    },
+    "/sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/Session"
+      },
+      "description": "Private coaching sessions strictly scoped to the owning user."
+    },
+    "/coachingClients/{clientId}": {
+      "schema": {
+        "$ref": "#/entities/CoachingClient"
+      },
+      "description": "Legacy coaching client profiles strictly scoped to the owning user."
+    },
+    "/coachingSessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/CoachingSession"
+      },
+      "description": "Legacy coaching session records strictly scoped to the owning user."
+    },
+    "/fitnessLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/FitnessLog"
+      },
+      "description": "Logged workouts and training sessions with duration, intensity, and structured exercises."
+    },
+    "/fitnessGoals/{goalId}": {
+      "schema": {
+        "$ref": "#/entities/FitnessGoal"
+      },
+      "description": "Weekly fitness targets evaluated against logged training sessions."
+    },
+    "/workouts/{workoutId}": {
+      "schema": {
+        "$ref": "#/entities/Workout"
+      },
+      "description": "Logged fitness workouts owned by the user."
+    },
+    "/workoutTemplates/{templateId}": {
+      "schema": {
+        "$ref": "#/entities/WorkoutTemplate"
+      },
+      "description": "Reusable fitness workout templates owned by the user."
+    },
+    "/measurements/{measurementId}": {
+      "schema": {
+        "$ref": "#/entities/BodyMeasurement"
+      },
+      "description": "Private owner-only body measurements (weight, waist, blood pressure, resting heart rate)."
+    },
+    "/fitnessPlans/{planId}": {
+      "schema": {
+        "$ref": "#/entities/FitnessWeeklyPlan"
+      },
+      "description": "Weekly workout schedule per Fitness area."
+    },
+    "/maintenanceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MaintenanceItem" },
+      "description": "Home and vehicle maintenance schedules owned by the user."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Vehicle records with mileage and service history owned by the user."
+    },
+    "/homeLists/{listId}": {
+      "schema": { "$ref": "#/entities/HomeList" },
+      "description": "Household checklists (Groceries, Hardware, Gift ideas, Packing) owned by the user."
+    },
+    "/people/{personId}": {
+      "schema": { "$ref": "#/entities/Person" },
+      "description": "Strictly owner-only private family and friend profiles."
+    },
+    "/familyDates/{dateId}": {
+      "schema": { "$ref": "#/entities/FamilyDate" },
+      "description": "Custom family dates and yearly traditions owned by the user."
+    },
+    "/familyPlans/{planId}": {
+      "schema": { "$ref": "#/entities/FamilyPlan" },
+      "description": "Family plans and trips backed by task subtasks owned by the user."
+    },
+    "/preparations/{prepId}": {
+      "schema": { "$ref": "#/entities/Preparation" },
+      "description": "Sermon, Bible study, Sunday school, and talk preparations owned by the user."
+    },
+    "/churchSeries/{seriesId}": {
+      "schema": { "$ref": "#/entities/ChurchSeries" },
+      "description": "Teaching and sermon series with planned weekly schedules owned by the user."
+    },
+    "/prayerRequests/{prayerId}": {
+      "schema": { "$ref": "#/entities/PrayerRequest" },
+      "description": "Strictly owner-only private prayer requests and answered prayer log."
+    },
+    "/serviceRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/ServiceRole" },
+      "description": "Church serving roles, schedules, and calendar links owned by the user."
+    },
+    "/churchRecurringEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/ChurchRecurringEvent" },
+      "description": "Recurring church services and meetings with personal attendance logs."
+    },
+    "/churchMeetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/ChurchMeeting" },
+      "description": "Committee and group meetings with notes and task-linked action items."
+    },
+    "/devotionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DevotionLog" },
+      "description": "Personal daily devotion passage references and notes owned by the user."
+    },
+    "/devotionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/DevotionPlan" },
+      "description": "Personal daily Bible reading schedules owned by the user."
+    },
+    "/trash/{trashId}": {
+      "schema": { "$ref": "#/entities/TrashItem" },
+      "description": "30-day soft-delete recovery trash for tasks, projects, and notes owned by the user."
     }
   }
 }

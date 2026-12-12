@@ -17,7 +17,12 @@ export interface TaskReminderRule {
 
 export type ReminderStatus = 'pending' | 'sent' | 'dismissed';
 
-export type ReminderSourceType = 'task' | 'calendar_event';
+export type ReminderSourceType =
+  | 'task'
+  | 'calendar_event'
+  | 'session'
+  | 'family_date'
+  | 'church_serving';
 
 export interface ReminderRecord {
   id: string;
@@ -25,6 +30,9 @@ export interface ReminderRecord {
   sourceType: ReminderSourceType;
   taskId: string | null;
   calendarEventId: string | null;
+  sessionId: string | null;
+  familyDateId?: string | null;
+  serviceRoleId?: string | null;
   seriesId: string | null;
   ruleId: string;
   preset: ReminderOffsetPreset;
@@ -62,6 +70,10 @@ export interface NotificationPreferences {
   quietHoursStart: string; // HH:MM, default '22:00'
   quietHoursEnd: string; // HH:MM, default '06:30'
   quietHoursAllowHighPriority: boolean;
+  weeklyReviewEnabled: boolean;
+  weeklyReviewDay: number; // 0=Sun..6=Sat, default 5 (Friday)
+  weeklyReviewTime: string; // HH:MM, default '16:00'
+  lastWeeklyReviewReminderDate: string | null;
   deviceTokens: DeviceTokenEntry[];
 }
 
@@ -79,11 +91,16 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   quietHoursStart: '22:00',
   quietHoursEnd: '06:30',
   quietHoursAllowHighPriority: true,
+  weeklyReviewEnabled: true,
+  weeklyReviewDay: 5, // Friday
+  weeklyReviewTime: '16:00',
+  lastWeeklyReviewReminderDate: null,
   deviceTokens: [],
 };
 
 export type DeviceNotificationStatus =
   | 'not_supported'
+  | 'embedded_preview'
   | 'not_enabled'
   | 'blocked'
   | 'active';
@@ -94,6 +111,7 @@ export interface DeviceNotificationStatusInfo {
   description: string;
   guidance: string;
   needsIOSHomeScreen: boolean;
+  isEmbeddedFrame: boolean;
   hasVapidKey: boolean;
   currentDeviceRegistered: boolean;
 }
@@ -103,7 +121,18 @@ export interface InAppDueReminder {
   reminderId: string | null;
   taskId: string | null;
   calendarEventId: string | null;
-  sourceType: ReminderSourceType | 'digest';
+  sessionId?: string | null;
+  familyDateId?: string | null;
+  serviceRoleId?: string | null;
+  sourceType:
+    | ReminderSourceType
+    | 'digest'
+    | 'weekly_review'
+    | 'writing_reminder'
+    | 'workout_reminder'
+    | 'weigh_in_reminder'
+    | 'prayer_reminder'
+    | 'devotion_reminder';
   title: string;
   body: string;
   priority: TaskPriority;

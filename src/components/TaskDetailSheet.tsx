@@ -32,6 +32,7 @@ import {
   ReminderOffsetPreset,
   TaskReminderRule,
 } from '../types/reminders';
+import { Project } from '../projects/types';
 import { getSubtaskProgress, getTodayDateString } from '../utils/plannerUtils';
 import {
   describeRecurrence,
@@ -52,6 +53,7 @@ interface TaskDetailSheetProps {
   task: Task | null;
   allTasks: Task[];
   areas: Area[];
+  projects?: Project[];
   todayStr: string;
   canStarMore: boolean;
   notificationPrefs: NotificationPreferences;
@@ -126,6 +128,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   task,
   allTasks,
   areas,
+  projects = [],
   todayStr,
   canStarMore,
   notificationPrefs,
@@ -142,10 +145,13 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [areaId, setAreaId] = useState<string>('');
+  const [projectId, setProjectId] = useState<string>('');
+  const [milestoneId, setMilestoneId] = useState<string>('');
   const [status, setStatus] = useState<TaskStatus>('open');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('none');
+  const [waitingOnClient, setWaitingOnClient] = useState(false);
   const [reminderRules, setReminderRules] = useState<TaskReminderRule[]>([]);
   const [selectedReminderPreset, setSelectedReminderPreset] =
     useState<ReminderOffsetPreset | 'none'>('at_time');
@@ -174,10 +180,13 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
     setTitle(task.title);
     setNotes(task.notes);
     setAreaId(task.areaId ?? '');
+    setProjectId(task.projectId ?? '');
+    setMilestoneId(task.milestoneId ?? '');
     setStatus(task.status);
     setDueDate(task.dueDate ?? '');
     setDueTime(task.dueTime ?? '');
     setPriority(task.priority);
+    setWaitingOnClient(Boolean(task.waitingOnClient));
 
     // Hydrate multi-reminder rules (falling back to legacy reminderAt if present)
     if (task.reminderRules && task.reminderRules.length > 0) {
@@ -438,10 +447,13 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
           title: title.trim(),
           notes,
           areaId: areaId || null,
+          projectId: projectId || null,
+          milestoneId: projectId && milestoneId ? milestoneId : null,
           status,
           dueDate: dueDate || null,
           dueTime: dueTime || null,
           priority,
+          waitingOnClient,
           reminderAt: summaryReminderAt,
           reminderRules,
           position: Number(position) || 0,
@@ -477,6 +489,8 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
       notes: '',
       areaId: areaId || task.areaId || null,
       parentId: task.id,
+      projectId: projectId || task.projectId || null,
+      milestoneId: milestoneId || task.milestoneId || null,
       dueDate: subtaskDueDate || null,
       priority: subtaskPriority,
       position: nextPosition,
@@ -675,8 +689,14 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
                   <option value="open">Open</option>
+                  {!isSubtask && <option value="someday">Someday</option>}
                   <option value="done">Done</option>
                 </select>
+                {status === 'someday' && (
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Hidden from Today and Overdue; reminders paused.
+                  </p>
+                )}
               </div>
 
               {/* Due Date */}
@@ -743,6 +763,81 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   <option value="high">High</option>
                 </select>
               </div>
+
+              {/* Project & Milestone Linking (shown when area is a Projects area or task already linked) */}
+              {(() => {
+                const selectedArea = areas.find((a) => a.id === areaId);
+                const showProjectLink =
+                  selectedArea?.type === 'projects' || Boolean(projectId);
+                if (!showProjectLink) return null;
+                const availableProjects = projects.filter(
+                  (p) =>
+                    (!p.archived || p.id === projectId) &&
+                    (!areaId || p.areaId === areaId || p.id === projectId)
+                );
+                const selectedProject =
+                  availableProjects.find((p) => p.id === projectId) || null;
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                        Project
+                      </label>
+                      <select
+                        value={projectId}
+                        onChange={(e) => {
+                          setProjectId(e.target.value);
+                          setMilestoneId('');
+                        }}
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      >
+                        <option value="">No project</option>
+                        {availableProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                        Milestone
+                      </label>
+                      <select
+                        value={milestoneId}
+                        disabled={
+                          !selectedProject ||
+                          selectedProject.milestones.length === 0
+                        }
+                        onChange={(e) => setMilestoneId(e.target.value)}
+                        className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      >
+                        <option value="">No milestone</option>
+                        {selectedProject?.milestones.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                );
+              })()}
+
+              {(Boolean(task.clientId) ||
+                areas.find((a) => a.id === areaId)?.type === 'coaching') && (
+                <div className="sm:col-span-2">
+                  <label className="inline-flex items-center gap-2.5 min-h-[40px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={waitingOnClient}
+                      onChange={(e) => setWaitingOnClient(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Waiting on client (client commitment)
+                  </label>
+                </div>
+              )}
             </div>
 
             {/* Multi-Reminder Control */}

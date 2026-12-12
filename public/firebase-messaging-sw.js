@@ -30,6 +30,7 @@ self.addEventListener('push', (event) => {
   const reminderId = data.reminderId || '';
   const calendarEventId = data.calendarEventId || '';
   const sourceType = data.sourceType || (data.type === 'task_reminder' ? 'task' : 'task');
+  const openView = data.openView || (sourceType === 'weekly_review' ? 'review' : '');
   const priority = data.priority || 'none';
 
   const options = {
@@ -43,10 +44,15 @@ self.addEventListener('push', (event) => {
       reminderId,
       calendarEventId,
       sourceType,
+      openView,
       priority,
       title,
       body,
-      url: taskId ? `/?taskId=${encodeURIComponent(taskId)}` : '/',
+      url: openView
+        ? `/?openView=${encodeURIComponent(openView)}`
+        : taskId
+        ? `/?taskId=${encodeURIComponent(taskId)}`
+        : '/',
     },
     actions:
       sourceType === 'task' && taskId
@@ -74,6 +80,7 @@ self.addEventListener('push', (event) => {
               reminderId: reminderId || null,
               calendarEventId: calendarEventId || null,
               sourceType,
+              openView: openView || null,
               priority,
             },
           },
@@ -91,10 +98,12 @@ self.addEventListener('notificationclick', (event) => {
   const action = event.action || 'open';
   const taskId = data.taskId || '';
   const reminderId = data.reminderId || '';
+  const openView = data.openView || '';
 
   const params = new URLSearchParams();
   if (taskId) params.set('taskId', taskId);
   if (reminderId) params.set('reminderId', reminderId);
+  if (openView) params.set('openView', openView);
   if (action === 'complete' || action === 'snooze_1h') {
     params.set('notifAction', action);
   }
@@ -109,6 +118,7 @@ self.addEventListener('notificationclick', (event) => {
             action,
             taskId: taskId || null,
             reminderId: reminderId || null,
+            openView: openView || null,
           });
           return client.focus();
         }

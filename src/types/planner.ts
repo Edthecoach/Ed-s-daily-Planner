@@ -3,10 +3,24 @@ import {
   DeviceTokenEntry,
   TaskReminderRule,
 } from './reminders';
+import {
+  FitnessDistanceUnit,
+  FitnessMeasurementFields,
+  FitnessMeasurementTargets,
+  FitnessWeightUnit,
+} from '../fitness/types';
+import { BibleAppChoice, PrayerCategoryByDay } from '../church/types';
 
-export type AreaType = 'list' | 'projects' | 'coaching' | 'fitness';
+export type AreaType =
+  | 'list'
+  | 'projects'
+  | 'coaching'
+  | 'fitness'
+  | 'home'
+  | 'family'
+  | 'church';
 
-export type TaskStatus = 'open' | 'done';
+export type TaskStatus = 'open' | 'done' | 'someday';
 
 export type TaskPriority = 'none' | 'low' | 'medium' | 'high';
 
@@ -53,9 +67,66 @@ export interface UserSettings {
   quietHoursStart: string;
   quietHoursEnd: string;
   quietHoursAllowHighPriority: boolean;
+  weeklyReviewEnabled: boolean;
+  weeklyReviewDay: number; // 0=Sun..6=Sat, default 5 (Friday)
+  weeklyReviewTime: string; // HH:MM, default '16:00'
+  lastWeeklyReviewReminderDate: string | null;
+  coachingAttentionDays: number;
+  coachingNoteTemplate: string;
+  coachingPinEnabled: boolean;
+  coachingPinHash: string | null;
+  coachingHideNamesInNotifications: boolean;
+  projectStallDays: number;
+  writingDailyWordGoal: number;
+  writingReminderEnabled: boolean;
+  writingReminderTime: string;
+  lastWritingReminderDate: string | null;
+  writingRestDays: string[];
+  learningWeeklyStudyGoalMinutes: number;
+  learningReviewPromptsEnabled: boolean;
+  fitnessDistanceUnit: FitnessDistanceUnit;
+  fitnessWeightUnit: FitnessWeightUnit;
+  fitnessWeeklyWorkoutsGoal: number;
+  fitnessWeeklyMinutesGoal: number;
+  fitnessWeeklyDistanceGoal: number;
+  fitnessMeasurementFields: FitnessMeasurementFields;
+  fitnessMeasurementTargets: FitnessMeasurementTargets;
+  fitnessWorkoutReminderEnabled: boolean;
+  fitnessWorkoutReminderTime: string;
+  lastFitnessWorkoutReminderDate: string | null;
+  fitnessWeighInReminderEnabled: boolean;
+  fitnessWeighInReminderDay: number;
+  fitnessWeighInReminderTime: string;
+  lastFitnessWeighInReminderDate: string | null;
+  churchPrayerCategoryByDay: PrayerCategoryByDay;
+  churchPrayerReminderEnabled: boolean;
+  churchPrayerReminderTime: string;
+  lastChurchPrayerReminderDate: string | null;
+  churchPrayerPinRequired: boolean;
+  churchDevotionGraceDays: number;
+  churchDevotionReminderEnabled: boolean;
+  churchDevotionReminderTime: string;
+  lastChurchDevotionReminderDate: string | null;
+  churchBibleApp: BibleAppChoice;
+  churchBibleCustomUrlTemplate: string;
+  searchExcludePrayer: boolean;
+  searchExcludeCoaching: boolean;
+  backupReminderEnabled: boolean;
+  lastBackupDate: string | null;
+  lastBackupReminderDate: string | null;
+  onboardingCompleted: boolean;
   deviceTokens: DeviceTokenEntry[];
   createdAt: Date | null;
   updatedAt: Date | null;
+}
+
+export interface SafetyAndSearchSettingsPatch {
+  searchExcludePrayer?: boolean;
+  searchExcludeCoaching?: boolean;
+  backupReminderEnabled?: boolean;
+  lastBackupDate?: string | null;
+  lastBackupReminderDate?: string | null;
+  onboardingCompleted?: boolean;
 }
 
 export interface Area {
@@ -88,7 +159,23 @@ export interface Task {
   recurrence: RecurrenceRule | null;
   seriesId: string | null;
   completedOccurrences?: number;
+  skippedDates?: string[]; // YYYY-MM-DD dates skipped on recurring tasks so they aren't counted as missed
   starredDate?: string | null; // YYYY-MM-DD when starred for Top 3 Today (resets daily)
+  clientId?: string | null;
+  sessionId?: string | null;
+  waitingOnClient?: boolean;
+  projectId?: string | null;
+  milestoneId?: string | null;
+  workoutTemplateId?: string | null;
+  fitnessWorkoutType?: string | null;
+  fitnessDurationMinutes?: number | null;
+  fitnessPlanDay?: number | null;
+  maintenanceItemId?: string | null;
+  personId?: string | null;
+  familyDateId?: string | null;
+  familyPlanId?: string | null;
+  preparationId?: string | null;
+  churchMeetingId?: string | null;
   createdAt: Date | null;
   updatedAt: Date | null;
   completedAt: Date | null;
@@ -109,6 +196,21 @@ export interface CreateTaskInput {
   seriesId?: string | null;
   completedOccurrences?: number;
   starredDate?: string | null;
+  clientId?: string | null;
+  sessionId?: string | null;
+  waitingOnClient?: boolean;
+  projectId?: string | null;
+  milestoneId?: string | null;
+  workoutTemplateId?: string | null;
+  fitnessWorkoutType?: string | null;
+  fitnessDurationMinutes?: number | null;
+  fitnessPlanDay?: number | null;
+  maintenanceItemId?: string | null;
+  personId?: string | null;
+  familyDateId?: string | null;
+  familyPlanId?: string | null;
+  preparationId?: string | null;
+  churchMeetingId?: string | null;
 }
 
 export interface UpdateTaskDetailsInput {
@@ -124,6 +226,21 @@ export interface UpdateTaskDetailsInput {
   position: number;
   recurrence: RecurrenceRule | null;
   seriesId: string | null;
+  clientId?: string | null;
+  sessionId?: string | null;
+  waitingOnClient?: boolean;
+  projectId?: string | null;
+  milestoneId?: string | null;
+  workoutTemplateId?: string | null;
+  fitnessWorkoutType?: string | null;
+  fitnessDurationMinutes?: number | null;
+  fitnessPlanDay?: number | null;
+  maintenanceItemId?: string | null;
+  personId?: string | null;
+  familyDateId?: string | null;
+  familyPlanId?: string | null;
+  preparationId?: string | null;
+  churchMeetingId?: string | null;
 }
 
 export type RecurringMutationScope = 'this_only' | 'this_and_future';
@@ -171,6 +288,21 @@ export const AREA_MODULE_DESCRIPTORS: Record<AreaType, AreaModuleDescriptor> = {
     type: 'fitness',
     label: 'Fitness Module',
     description: 'Ready for training blocks, habits, and workout logs.',
+  },
+  home: {
+    type: 'home',
+    label: 'Home Workspace',
+    description: 'Maintenance schedules, vehicles, lists, and house projects.',
+  },
+  family: {
+    type: 'family',
+    label: 'Family Workspace',
+    description: 'Private people notes, birthdays & dates, and family plans.',
+  },
+  church: {
+    type: 'church',
+    label: 'Church Workspace',
+    description: 'Sermon & lesson prep, private prayer list, serving schedules, and devotions.',
   },
 };
 

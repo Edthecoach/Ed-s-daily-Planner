@@ -90,12 +90,22 @@ export function getVapidKey(): string {
   return envKey.trim() || DEFAULT_PUBLIC_VAPID_KEY;
 }
 
+export function isInEmbeddedFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function getDeviceNotificationStatus(
   deviceTokens: DeviceTokenEntry[]
 ): DeviceNotificationStatusInfo {
   const hasVapidKey = getVapidKey().length > 0;
   const ios = isIOSDevice();
   const standalone = isStandalonePWA();
+  const embedded = isInEmbeddedFrame();
   const localDeviceId = getOrCreateLocalDeviceId();
   const localToken = getStoredLocalFcmToken();
 
@@ -117,6 +127,7 @@ export function getDeviceNotificationStatus(
         ? 'Open Cadence in Safari, tap Share, then choose Add to Home Screen. Launch Cadence from your Home Screen and return here to enable notifications.'
         : 'Use a modern browser (Chrome, Safari 16.4+, Edge, or Firefox) over HTTPS to receive push notifications.',
       needsIOSHomeScreen,
+      isEmbeddedFrame: embedded,
       hasVapidKey,
       currentDeviceRegistered: false,
     };
@@ -124,15 +135,33 @@ export function getDeviceNotificationStatus(
 
   const permission = Notification.permission;
 
+  // Cross-origin iframes (such as embedded preview panes) always report 'denied'
+  // or block Notification.requestPermission() regardless of the parent tab's settings.
+  if (embedded && permission !== 'granted') {
+    return {
+      status: 'embedded_preview',
+      label: 'Open in new tab to enable',
+      description:
+        'Browsers automatically block push notifications inside embedded preview frames—even if you allow notifications in the address bar.',
+      guidance:
+        'Open Cadence in its own full browser tab (or install it to your Home Screen), then tap "Enable notifications on this device". In-app reminder banners still work here.',
+      needsIOSHomeScreen: false,
+      isEmbeddedFrame: true,
+      hasVapidKey,
+      currentDeviceRegistered,
+    };
+  }
+
   if (permission === 'denied') {
     return {
       status: 'blocked',
       label: 'Blocked',
-      description: 'Notifications are currently blocked in your browser or system settings.',
+      description: 'Notifications are currently blocked for this site in your browser or OS settings.',
       guidance: ios
         ? 'Open iPhone Settings → Notifications → Cadence and turn Allow Notifications on, then reload the app.'
-        : 'Click the lock or site-settings icon in your browser address bar, set Notifications to Allow, and reload Cadence.',
+        : 'Click the site-settings icon to the left of the URL in your browser address bar, set Notifications to Allow (and ensure browser notifications are allowed in macOS/Windows system settings), then reload or click Recheck status.',
       needsIOSHomeScreen: false,
+      isEmbeddedFrame: false,
       hasVapidKey,
       currentDeviceRegistered,
     };
@@ -149,6 +178,7 @@ export function getDeviceNotificationStatus(
         ? 'Reminders will appear as push notifications when Cadence is closed and as banners while open.'
         : 'Local notifications work now. To receive background push notifications when closed, set VITE_FIREBASE_VAPID_KEY and deploy the Cloud Function (see CLOUD_FUNCTIONS_SETUP.md).',
       needsIOSHomeScreen: false,
+      isEmbeddedFrame: embedded,
       hasVapidKey,
       currentDeviceRegistered,
     };
@@ -161,6 +191,7 @@ export function getDeviceNotificationStatus(
     guidance:
       'Tap "Enable notifications on this device" below to grant permission and register this device for reminders.',
     needsIOSHomeScreen: ios && !standalone,
+    isEmbeddedFrame: embedded,
     hasVapidKey,
     currentDeviceRegistered: false,
   };

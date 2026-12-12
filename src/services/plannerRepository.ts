@@ -34,6 +34,7 @@ import {
   CreateTaskInput,
   RecurrenceRule,
   RecurringMutationScope,
+  SafetyAndSearchSettingsPatch,
   Task,
   TaskPriority,
   TaskStatus,
@@ -58,6 +59,45 @@ import {
   sanitizeTaskReminderRules,
   shiftTaskReminderRulesForNextOccurrence,
 } from '../utils/reminderUtils';
+import {
+  CoachingSettingsPatch,
+  DEFAULT_COACHING_ATTENTION_DAYS,
+  DEFAULT_COACHING_NOTE_TEMPLATE,
+} from '../coaching/types';
+import {
+  DEFAULT_LEARNING_WEEKLY_STUDY_GOAL_MINUTES,
+  DEFAULT_PROJECT_STALL_DAYS,
+  DEFAULT_WRITING_DAILY_WORD_GOAL,
+  DEFAULT_WRITING_REMINDER_TIME,
+  ProjectSettingsPatch,
+} from '../projects/types';
+import {
+  DEFAULT_FITNESS_DISTANCE_UNIT,
+  DEFAULT_FITNESS_MEASUREMENT_FIELDS,
+  DEFAULT_FITNESS_MEASUREMENT_TARGETS,
+  DEFAULT_FITNESS_WEEKLY_DISTANCE_GOAL,
+  DEFAULT_FITNESS_WEEKLY_MINUTES_GOAL,
+  DEFAULT_FITNESS_WEEKLY_WORKOUTS_GOAL,
+  DEFAULT_FITNESS_WEIGH_IN_REMINDER_DAY,
+  DEFAULT_FITNESS_WEIGH_IN_REMINDER_TIME,
+  DEFAULT_FITNESS_WEIGHT_UNIT,
+  DEFAULT_FITNESS_WORKOUT_REMINDER_TIME,
+  FitnessDistanceUnit,
+  FitnessSettingsPatch,
+  FitnessWeightUnit,
+} from '../fitness/types';
+import {
+  BibleAppChoice,
+  ChurchSettingsPatch,
+  DEFAULT_CHURCH_BIBLE_APP,
+  DEFAULT_CHURCH_DEVOTION_GRACE_DAYS,
+  DEFAULT_CHURCH_DEVOTION_REMINDER_TIME,
+  DEFAULT_CHURCH_PRAYER_CATEGORY_BY_DAY,
+  DEFAULT_CHURCH_PRAYER_REMINDER_TIME,
+  PRAYER_CATEGORY_LIST,
+  PrayerCategory,
+  PrayerCategoryByDay,
+} from '../church/types';
 
 // Validation Constants Synchronized with firebase-blueprint.json & firestore.rules
 export const VALIDATION_LIMITS = {
@@ -83,10 +123,10 @@ interface StarterAreaSeed {
 }
 
 export const STARTER_AREAS: StarterAreaSeed[] = [
-  { slug: 'home', name: 'Home', color: '#0d9488', icon: 'Home', sortOrder: 0, type: 'list' },
+  { slug: 'home', name: 'Home', color: '#0d9488', icon: 'Home', sortOrder: 0, type: 'home' },
   { slug: 'work', name: 'Work', color: '#2563eb', icon: 'Briefcase', sortOrder: 1, type: 'list' },
-  { slug: 'family', name: 'Family', color: '#e11d48', icon: 'Users', sortOrder: 2, type: 'list' },
-  { slug: 'church', name: 'Church', color: '#d97706', icon: 'HeartHandshake', sortOrder: 3, type: 'list' },
+  { slug: 'family', name: 'Family', color: '#e11d48', icon: 'Users', sortOrder: 2, type: 'family' },
+  { slug: 'church', name: 'Church', color: '#d97706', icon: 'HeartHandshake', sortOrder: 3, type: 'church' },
   { slug: 'writing', name: 'Writing Projects', color: '#7c3aed', icon: 'PenTool', sortOrder: 4, type: 'projects' },
   { slug: 'learning', name: 'Learning Projects', color: '#0284c7', icon: 'BookOpen', sortOrder: 5, type: 'projects' },
   { slug: 'coaching', name: 'Coaching', color: '#059669', icon: 'Compass', sortOrder: 6, type: 'coaching' },
@@ -224,6 +264,43 @@ export async function ensureUserInitialized(uid: string): Promise<void> {
   try {
     const settingsSnap = await getDoc(settingsRef);
     if (settingsSnap.exists() && settingsSnap.data()?.seededAreas === true) {
+      // Idempotent upgrade: promote existing plain-list Home & Family starter areas to their new module types
+      try {
+        const userAreasSnap = await getDocs(
+          query(collection(db, 'areas'), where('ownerId', '==', uid), limit(50))
+        );
+        const upgradeBatch = writeBatch(db);
+        let upgradeCount = 0;
+        for (const areaDoc of userAreasSnap.docs) {
+          const data = areaDoc.data();
+          if (data.type !== 'list') continue;
+          const lowerName = typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
+          if (areaDoc.id.endsWith('_home') || lowerName === 'home') {
+            upgradeBatch.update(areaDoc.ref, {
+              type: 'home',
+              updatedAt: serverTimestamp(),
+            });
+            upgradeCount++;
+          } else if (areaDoc.id.endsWith('_family') || lowerName === 'family') {
+            upgradeBatch.update(areaDoc.ref, {
+              type: 'family',
+              updatedAt: serverTimestamp(),
+            });
+            upgradeCount++;
+          } else if (areaDoc.id.endsWith('_church') || lowerName === 'church') {
+            upgradeBatch.update(areaDoc.ref, {
+              type: 'church',
+              updatedAt: serverTimestamp(),
+            });
+            upgradeCount++;
+          }
+        }
+        if (upgradeCount > 0) {
+          await upgradeBatch.commit();
+        }
+      } catch {
+        // Non-fatal if upgrade check fails transiently
+      }
       return;
     }
 
@@ -319,6 +396,43 @@ function sanitizeCalendarReminderMinutes(val: unknown): CalendarReminderLeadMinu
   return 0;
 }
 
+function sanitizePrayerCategoryByDay(raw: unknown): PrayerCategoryByDay {
+  const result: PrayerCategoryByDay = {};
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  for (let d = 0; d <= 6; d++) {
+    const key = String(d);
+    const val = src ? src[key] : undefined;
+    if (Array.isArray(val)) {
+      const cleaned = Array.from(
+        new Set(
+          val.filter(
+            (c): c is PrayerCategory =>
+              typeof c === 'string' &&
+              (PRAYER_CATEGORY_LIST as string[]).includes(c)
+          )
+        )
+      ).slice(0, 5);
+      result[key] = cleaned;
+    } else {
+      result[key] = [...DEFAULT_CHURCH_PRAYER_CATEGORY_BY_DAY[key]];
+    }
+  }
+  return result;
+}
+
+function sanitizeBibleApp(raw: unknown): BibleAppChoice {
+  if (
+    raw === 'biblegateway' ||
+    raw === 'youversion' ||
+    raw === 'esv' ||
+    raw === 'blueletterbible' ||
+    raw === 'custom'
+  ) {
+    return raw;
+  }
+  return DEFAULT_CHURCH_BIBLE_APP;
+}
+
 export function getDefaultUserSettings(uid: string): UserSettings {
   return {
     uid,
@@ -327,6 +441,52 @@ export function getDefaultUserSettings(uid: string): UserSettings {
     themeMode: 'system',
     ...DEFAULT_NOTIFICATION_PREFERENCES,
     timezone: getBrowserTimezone(),
+    coachingAttentionDays: DEFAULT_COACHING_ATTENTION_DAYS,
+    coachingNoteTemplate: DEFAULT_COACHING_NOTE_TEMPLATE,
+    coachingPinEnabled: false,
+    coachingPinHash: null,
+    coachingHideNamesInNotifications: false,
+    projectStallDays: DEFAULT_PROJECT_STALL_DAYS,
+    writingDailyWordGoal: DEFAULT_WRITING_DAILY_WORD_GOAL,
+    writingReminderEnabled: false,
+    writingReminderTime: DEFAULT_WRITING_REMINDER_TIME,
+    lastWritingReminderDate: null,
+    writingRestDays: [],
+    learningWeeklyStudyGoalMinutes: DEFAULT_LEARNING_WEEKLY_STUDY_GOAL_MINUTES,
+    learningReviewPromptsEnabled: true,
+    fitnessDistanceUnit: DEFAULT_FITNESS_DISTANCE_UNIT,
+    fitnessWeightUnit: DEFAULT_FITNESS_WEIGHT_UNIT,
+    fitnessWeeklyWorkoutsGoal: DEFAULT_FITNESS_WEEKLY_WORKOUTS_GOAL,
+    fitnessWeeklyMinutesGoal: DEFAULT_FITNESS_WEEKLY_MINUTES_GOAL,
+    fitnessWeeklyDistanceGoal: DEFAULT_FITNESS_WEEKLY_DISTANCE_GOAL,
+    fitnessMeasurementFields: { ...DEFAULT_FITNESS_MEASUREMENT_FIELDS },
+    fitnessMeasurementTargets: { ...DEFAULT_FITNESS_MEASUREMENT_TARGETS },
+    fitnessWorkoutReminderEnabled: false,
+    fitnessWorkoutReminderTime: DEFAULT_FITNESS_WORKOUT_REMINDER_TIME,
+    lastFitnessWorkoutReminderDate: null,
+    fitnessWeighInReminderEnabled: false,
+    fitnessWeighInReminderDay: DEFAULT_FITNESS_WEIGH_IN_REMINDER_DAY,
+    fitnessWeighInReminderTime: DEFAULT_FITNESS_WEIGH_IN_REMINDER_TIME,
+    lastFitnessWeighInReminderDate: null,
+    churchPrayerCategoryByDay: sanitizePrayerCategoryByDay(
+      DEFAULT_CHURCH_PRAYER_CATEGORY_BY_DAY
+    ),
+    churchPrayerReminderEnabled: false,
+    churchPrayerReminderTime: DEFAULT_CHURCH_PRAYER_REMINDER_TIME,
+    lastChurchPrayerReminderDate: null,
+    churchPrayerPinRequired: false,
+    churchDevotionGraceDays: DEFAULT_CHURCH_DEVOTION_GRACE_DAYS,
+    churchDevotionReminderEnabled: false,
+    churchDevotionReminderTime: DEFAULT_CHURCH_DEVOTION_REMINDER_TIME,
+    lastChurchDevotionReminderDate: null,
+    churchBibleApp: DEFAULT_CHURCH_BIBLE_APP,
+    churchBibleCustomUrlTemplate: '',
+    searchExcludePrayer: false,
+    searchExcludeCoaching: false,
+    backupReminderEnabled: false,
+    lastBackupDate: null,
+    lastBackupReminderDate: null,
+    onboardingCompleted: false,
     createdAt: null,
     updatedAt: null,
   };
@@ -386,6 +546,214 @@ export function subscribeToUserSettings(
           typeof data.quietHoursAllowHighPriority === 'boolean'
             ? data.quietHoursAllowHighPriority
             : DEFAULT_NOTIFICATION_PREFERENCES.quietHoursAllowHighPriority,
+        weeklyReviewEnabled:
+          typeof data.weeklyReviewEnabled === 'boolean'
+            ? data.weeklyReviewEnabled
+            : DEFAULT_NOTIFICATION_PREFERENCES.weeklyReviewEnabled,
+        weeklyReviewDay:
+          typeof data.weeklyReviewDay === 'number' &&
+          Number.isInteger(data.weeklyReviewDay) &&
+          data.weeklyReviewDay >= 0 &&
+          data.weeklyReviewDay <= 6
+            ? data.weeklyReviewDay
+            : DEFAULT_NOTIFICATION_PREFERENCES.weeklyReviewDay,
+        weeklyReviewTime:
+          sanitizeTime(data.weeklyReviewTime) ||
+          DEFAULT_NOTIFICATION_PREFERENCES.weeklyReviewTime,
+        lastWeeklyReviewReminderDate: sanitizeDate(
+          data.lastWeeklyReviewReminderDate
+        ),
+        coachingAttentionDays:
+          typeof data.coachingAttentionDays === 'number' &&
+          Number.isInteger(data.coachingAttentionDays) &&
+          data.coachingAttentionDays >= 1 &&
+          data.coachingAttentionDays <= 365
+            ? data.coachingAttentionDays
+            : DEFAULT_COACHING_ATTENTION_DAYS,
+        coachingNoteTemplate:
+          typeof data.coachingNoteTemplate === 'string' &&
+          data.coachingNoteTemplate.trim().length > 0
+            ? data.coachingNoteTemplate
+            : DEFAULT_COACHING_NOTE_TEMPLATE,
+        coachingPinEnabled: Boolean(data.coachingPinEnabled),
+        coachingPinHash:
+          typeof data.coachingPinHash === 'string' && data.coachingPinHash.length > 0
+            ? data.coachingPinHash
+            : null,
+        coachingHideNamesInNotifications: Boolean(
+          data.coachingHideNamesInNotifications
+        ),
+        projectStallDays:
+          typeof data.projectStallDays === 'number' &&
+          Number.isInteger(data.projectStallDays) &&
+          data.projectStallDays >= 1 &&
+          data.projectStallDays <= 365
+            ? data.projectStallDays
+            : DEFAULT_PROJECT_STALL_DAYS,
+        writingDailyWordGoal:
+          typeof data.writingDailyWordGoal === 'number' &&
+          Number.isInteger(data.writingDailyWordGoal) &&
+          data.writingDailyWordGoal >= 10 &&
+          data.writingDailyWordGoal <= 50000
+            ? data.writingDailyWordGoal
+            : DEFAULT_WRITING_DAILY_WORD_GOAL,
+        writingReminderEnabled: Boolean(data.writingReminderEnabled),
+        writingReminderTime:
+          sanitizeTime(data.writingReminderTime) || DEFAULT_WRITING_REMINDER_TIME,
+        lastWritingReminderDate: sanitizeDate(data.lastWritingReminderDate),
+        writingRestDays: Array.isArray(data.writingRestDays)
+          ? Array.from(
+              new Set(
+                data.writingRestDays.filter(
+                  (d: unknown): d is string =>
+                    typeof d === 'string' && VALIDATION_LIMITS.DATE_PATTERN.test(d)
+                )
+              )
+            ).slice(-120)
+          : [],
+        learningWeeklyStudyGoalMinutes:
+          typeof data.learningWeeklyStudyGoalMinutes === 'number' &&
+          Number.isInteger(data.learningWeeklyStudyGoalMinutes) &&
+          data.learningWeeklyStudyGoalMinutes >= 15 &&
+          data.learningWeeklyStudyGoalMinutes <= 10000
+            ? data.learningWeeklyStudyGoalMinutes
+            : DEFAULT_LEARNING_WEEKLY_STUDY_GOAL_MINUTES,
+        learningReviewPromptsEnabled:
+          typeof data.learningReviewPromptsEnabled === 'boolean'
+            ? data.learningReviewPromptsEnabled
+            : true,
+        fitnessDistanceUnit:
+          data.fitnessDistanceUnit === 'km'
+            ? ('km' as FitnessDistanceUnit)
+            : DEFAULT_FITNESS_DISTANCE_UNIT,
+        fitnessWeightUnit:
+          data.fitnessWeightUnit === 'kg'
+            ? ('kg' as FitnessWeightUnit)
+            : DEFAULT_FITNESS_WEIGHT_UNIT,
+        fitnessWeeklyWorkoutsGoal:
+          typeof data.fitnessWeeklyWorkoutsGoal === 'number' &&
+          Number.isInteger(data.fitnessWeeklyWorkoutsGoal) &&
+          data.fitnessWeeklyWorkoutsGoal >= 1 &&
+          data.fitnessWeeklyWorkoutsGoal <= 14
+            ? data.fitnessWeeklyWorkoutsGoal
+            : DEFAULT_FITNESS_WEEKLY_WORKOUTS_GOAL,
+        fitnessWeeklyMinutesGoal:
+          typeof data.fitnessWeeklyMinutesGoal === 'number' &&
+          Number.isInteger(data.fitnessWeeklyMinutesGoal) &&
+          data.fitnessWeeklyMinutesGoal >= 10 &&
+          data.fitnessWeeklyMinutesGoal <= 3000
+            ? data.fitnessWeeklyMinutesGoal
+            : DEFAULT_FITNESS_WEEKLY_MINUTES_GOAL,
+        fitnessWeeklyDistanceGoal:
+          typeof data.fitnessWeeklyDistanceGoal === 'number' &&
+          Number.isFinite(data.fitnessWeeklyDistanceGoal) &&
+          data.fitnessWeeklyDistanceGoal >= 0 &&
+          data.fitnessWeeklyDistanceGoal <= 500
+            ? data.fitnessWeeklyDistanceGoal
+            : DEFAULT_FITNESS_WEEKLY_DISTANCE_GOAL,
+        fitnessMeasurementFields:
+          data.fitnessMeasurementFields &&
+          typeof data.fitnessMeasurementFields === 'object'
+            ? {
+                weight:
+                  typeof data.fitnessMeasurementFields.weight === 'boolean'
+                    ? data.fitnessMeasurementFields.weight
+                    : DEFAULT_FITNESS_MEASUREMENT_FIELDS.weight,
+                waist: Boolean(data.fitnessMeasurementFields.waist),
+                bloodPressure: Boolean(data.fitnessMeasurementFields.bloodPressure),
+                restingHeartRate: Boolean(
+                  data.fitnessMeasurementFields.restingHeartRate
+                ),
+              }
+            : { ...DEFAULT_FITNESS_MEASUREMENT_FIELDS },
+        fitnessMeasurementTargets:
+          data.fitnessMeasurementTargets &&
+          typeof data.fitnessMeasurementTargets === 'object'
+            ? {
+                weight:
+                  typeof data.fitnessMeasurementTargets.weight === 'number' &&
+                  data.fitnessMeasurementTargets.weight > 0
+                    ? data.fitnessMeasurementTargets.weight
+                    : null,
+                waist:
+                  typeof data.fitnessMeasurementTargets.waist === 'number' &&
+                  data.fitnessMeasurementTargets.waist > 0
+                    ? data.fitnessMeasurementTargets.waist
+                    : null,
+                restingHeartRate:
+                  typeof data.fitnessMeasurementTargets.restingHeartRate ===
+                    'number' &&
+                  data.fitnessMeasurementTargets.restingHeartRate > 0
+                    ? data.fitnessMeasurementTargets.restingHeartRate
+                    : null,
+              }
+            : { ...DEFAULT_FITNESS_MEASUREMENT_TARGETS },
+        fitnessWorkoutReminderEnabled: Boolean(
+          data.fitnessWorkoutReminderEnabled
+        ),
+        fitnessWorkoutReminderTime:
+          sanitizeTime(data.fitnessWorkoutReminderTime) ||
+          DEFAULT_FITNESS_WORKOUT_REMINDER_TIME,
+        lastFitnessWorkoutReminderDate: sanitizeDate(
+          data.lastFitnessWorkoutReminderDate
+        ),
+        fitnessWeighInReminderEnabled: Boolean(
+          data.fitnessWeighInReminderEnabled
+        ),
+        fitnessWeighInReminderDay:
+          typeof data.fitnessWeighInReminderDay === 'number' &&
+          Number.isInteger(data.fitnessWeighInReminderDay) &&
+          data.fitnessWeighInReminderDay >= 0 &&
+          data.fitnessWeighInReminderDay <= 6
+            ? data.fitnessWeighInReminderDay
+            : DEFAULT_FITNESS_WEIGH_IN_REMINDER_DAY,
+        fitnessWeighInReminderTime:
+          sanitizeTime(data.fitnessWeighInReminderTime) ||
+          DEFAULT_FITNESS_WEIGH_IN_REMINDER_TIME,
+        lastFitnessWeighInReminderDate: sanitizeDate(
+          data.lastFitnessWeighInReminderDate
+        ),
+        churchPrayerCategoryByDay: sanitizePrayerCategoryByDay(
+          data.churchPrayerCategoryByDay
+        ),
+        churchPrayerReminderEnabled: Boolean(data.churchPrayerReminderEnabled),
+        churchPrayerReminderTime:
+          sanitizeTime(data.churchPrayerReminderTime) ||
+          DEFAULT_CHURCH_PRAYER_REMINDER_TIME,
+        lastChurchPrayerReminderDate: sanitizeDate(
+          data.lastChurchPrayerReminderDate
+        ),
+        churchPrayerPinRequired: Boolean(data.churchPrayerPinRequired),
+        churchDevotionGraceDays:
+          typeof data.churchDevotionGraceDays === 'number' &&
+          Number.isInteger(data.churchDevotionGraceDays) &&
+          data.churchDevotionGraceDays >= 0 &&
+          data.churchDevotionGraceDays <= 3
+            ? data.churchDevotionGraceDays
+            : DEFAULT_CHURCH_DEVOTION_GRACE_DAYS,
+        churchDevotionReminderEnabled: Boolean(
+          data.churchDevotionReminderEnabled
+        ),
+        churchDevotionReminderTime:
+          sanitizeTime(data.churchDevotionReminderTime) ||
+          DEFAULT_CHURCH_DEVOTION_REMINDER_TIME,
+        lastChurchDevotionReminderDate: sanitizeDate(
+          data.lastChurchDevotionReminderDate
+        ),
+        churchBibleApp: sanitizeBibleApp(data.churchBibleApp),
+        churchBibleCustomUrlTemplate:
+          typeof data.churchBibleCustomUrlTemplate === 'string'
+            ? data.churchBibleCustomUrlTemplate.slice(0, 500)
+            : '',
+        searchExcludePrayer: Boolean(data.searchExcludePrayer),
+        searchExcludeCoaching: Boolean(data.searchExcludeCoaching),
+        backupReminderEnabled: Boolean(data.backupReminderEnabled),
+        lastBackupDate: sanitizeDate(data.lastBackupDate),
+        lastBackupReminderDate: sanitizeDate(data.lastBackupReminderDate),
+        onboardingCompleted:
+          typeof data.onboardingCompleted === 'boolean'
+            ? data.onboardingCompleted
+            : Boolean(data.seededAreas),
         deviceTokens: sanitizeDeviceTokens(data.deviceTokens),
         createdAt: toDateOrNull(data.createdAt),
         updatedAt: toDateOrNull(data.updatedAt),
@@ -413,6 +781,40 @@ export async function updateUserSettings(
   }
 }
 
+export async function updateSafetyAndSearchSettings(
+  uid: string,
+  patch: SafetyAndSearchSettingsPatch
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const clean: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.searchExcludePrayer === 'boolean') {
+    clean.searchExcludePrayer = patch.searchExcludePrayer;
+  }
+  if (typeof patch.searchExcludeCoaching === 'boolean') {
+    clean.searchExcludeCoaching = patch.searchExcludeCoaching;
+  }
+  if (typeof patch.backupReminderEnabled === 'boolean') {
+    clean.backupReminderEnabled = patch.backupReminderEnabled;
+  }
+  if (patch.lastBackupDate !== undefined) {
+    clean.lastBackupDate = sanitizeDate(patch.lastBackupDate);
+  }
+  if (patch.lastBackupReminderDate !== undefined) {
+    clean.lastBackupReminderDate = sanitizeDate(patch.lastBackupReminderDate);
+  }
+  if (typeof patch.onboardingCompleted === 'boolean') {
+    clean.onboardingCompleted = patch.onboardingCompleted;
+  }
+  try {
+    await updateDoc(ref, clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateUserNotificationSettings(
   uid: string,
   updates: Partial<
@@ -429,6 +831,9 @@ export async function updateUserNotificationSettings(
       | 'quietHoursStart'
       | 'quietHoursEnd'
       | 'quietHoursAllowHighPriority'
+      | 'weeklyReviewEnabled'
+      | 'weeklyReviewDay'
+      | 'weeklyReviewTime'
     >
   >
 ): Promise<void> {
@@ -477,6 +882,17 @@ export async function updateUserNotificationSettings(
       updates.quietHoursAllowHighPriority
     );
   }
+  if (updates.weeklyReviewEnabled !== undefined) {
+    payload.weeklyReviewEnabled = Boolean(updates.weeklyReviewEnabled);
+  }
+  if (updates.weeklyReviewDay !== undefined) {
+    const dayInt = Math.floor(Number(updates.weeklyReviewDay));
+    payload.weeklyReviewDay = dayInt >= 0 && dayInt <= 6 ? dayInt : 5;
+  }
+  if (updates.weeklyReviewTime !== undefined) {
+    payload.weeklyReviewTime =
+      sanitizeTime(updates.weeklyReviewTime) || '16:00';
+  }
 
   try {
     await updateDoc(ref, payload);
@@ -498,6 +914,259 @@ export async function updateUserDeviceTokens(
       timezone: (timezone || getBrowserTimezone()).slice(0, 80),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCoachingSettings(
+  uid: string,
+  updates: CoachingSettingsPatch
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.coachingAttentionDays !== undefined) {
+    const days = Math.floor(Number(updates.coachingAttentionDays));
+    payload.coachingAttentionDays = Math.min(365, Math.max(1, days || 21));
+  }
+  if (updates.coachingNoteTemplate !== undefined) {
+    payload.coachingNoteTemplate = updates.coachingNoteTemplate.slice(0, 4000);
+  }
+  if (updates.coachingPinEnabled !== undefined) {
+    payload.coachingPinEnabled = Boolean(updates.coachingPinEnabled);
+  }
+  if (updates.coachingPinHash !== undefined) {
+    payload.coachingPinHash = updates.coachingPinHash
+      ? updates.coachingPinHash.slice(0, 128)
+      : null;
+  }
+  if (updates.coachingHideNamesInNotifications !== undefined) {
+    payload.coachingHideNamesInNotifications = Boolean(
+      updates.coachingHideNamesInNotifications
+    );
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateProjectSettings(
+  uid: string,
+  updates: ProjectSettingsPatch
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.projectStallDays !== undefined) {
+    const days = Math.floor(Number(updates.projectStallDays));
+    payload.projectStallDays = Math.min(365, Math.max(1, days || DEFAULT_PROJECT_STALL_DAYS));
+  }
+  if (updates.writingDailyWordGoal !== undefined) {
+    const goal = Math.floor(Number(updates.writingDailyWordGoal));
+    payload.writingDailyWordGoal = Math.min(
+      50000,
+      Math.max(10, goal || DEFAULT_WRITING_DAILY_WORD_GOAL)
+    );
+  }
+  if (updates.writingReminderEnabled !== undefined) {
+    payload.writingReminderEnabled = Boolean(updates.writingReminderEnabled);
+  }
+  if (updates.writingReminderTime !== undefined) {
+    payload.writingReminderTime =
+      sanitizeTime(updates.writingReminderTime) || DEFAULT_WRITING_REMINDER_TIME;
+  }
+  if (updates.writingRestDays !== undefined) {
+    payload.writingRestDays = Array.from(
+      new Set(
+        updates.writingRestDays.filter((d) => VALIDATION_LIMITS.DATE_PATTERN.test(d))
+      )
+    )
+      .sort()
+      .slice(-120);
+  }
+  if (updates.learningWeeklyStudyGoalMinutes !== undefined) {
+    const mins = Math.floor(Number(updates.learningWeeklyStudyGoalMinutes));
+    payload.learningWeeklyStudyGoalMinutes = Math.min(
+      10000,
+      Math.max(15, mins || DEFAULT_LEARNING_WEEKLY_STUDY_GOAL_MINUTES)
+    );
+  }
+  if (updates.learningReviewPromptsEnabled !== undefined) {
+    payload.learningReviewPromptsEnabled = Boolean(
+      updates.learningReviewPromptsEnabled
+    );
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFitnessSettings(
+  uid: string,
+  updates: FitnessSettingsPatch
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.fitnessDistanceUnit !== undefined) {
+    payload.fitnessDistanceUnit =
+      updates.fitnessDistanceUnit === 'km' ? 'km' : 'mi';
+  }
+  if (updates.fitnessWeightUnit !== undefined) {
+    payload.fitnessWeightUnit =
+      updates.fitnessWeightUnit === 'kg' ? 'kg' : 'lb';
+  }
+  if (updates.fitnessWeeklyWorkoutsGoal !== undefined) {
+    const val = Math.floor(Number(updates.fitnessWeeklyWorkoutsGoal));
+    payload.fitnessWeeklyWorkoutsGoal = Math.min(
+      14,
+      Math.max(1, val || DEFAULT_FITNESS_WEEKLY_WORKOUTS_GOAL)
+    );
+  }
+  if (updates.fitnessWeeklyMinutesGoal !== undefined) {
+    const val = Math.floor(Number(updates.fitnessWeeklyMinutesGoal));
+    payload.fitnessWeeklyMinutesGoal = Math.min(
+      3000,
+      Math.max(10, val || DEFAULT_FITNESS_WEEKLY_MINUTES_GOAL)
+    );
+  }
+  if (updates.fitnessWeeklyDistanceGoal !== undefined) {
+    const val = Number(updates.fitnessWeeklyDistanceGoal);
+    const clean = Number.isFinite(val)
+      ? Math.round(Math.min(500, Math.max(0, val)) * 10) / 10
+      : DEFAULT_FITNESS_WEEKLY_DISTANCE_GOAL;
+    payload.fitnessWeeklyDistanceGoal = clean;
+  }
+  if (updates.fitnessMeasurementFields !== undefined) {
+    payload.fitnessMeasurementFields = {
+      weight: Boolean(updates.fitnessMeasurementFields.weight),
+      waist: Boolean(updates.fitnessMeasurementFields.waist),
+      bloodPressure: Boolean(updates.fitnessMeasurementFields.bloodPressure),
+      restingHeartRate: Boolean(
+        updates.fitnessMeasurementFields.restingHeartRate
+      ),
+    };
+  }
+  if (updates.fitnessMeasurementTargets !== undefined) {
+    const sanitizeOptPositive = (v: number | null | undefined, max: number) => {
+      if (v === null || v === undefined) return null;
+      const num = Number(v);
+      if (!Number.isFinite(num) || num <= 0 || num > max) return null;
+      return Math.round(num * 10) / 10;
+    };
+    payload.fitnessMeasurementTargets = {
+      weight: sanitizeOptPositive(updates.fitnessMeasurementTargets.weight, 1000),
+      waist: sanitizeOptPositive(updates.fitnessMeasurementTargets.waist, 300),
+      restingHeartRate: sanitizeOptPositive(
+        updates.fitnessMeasurementTargets.restingHeartRate,
+        240
+      ),
+    };
+  }
+  if (updates.fitnessWorkoutReminderEnabled !== undefined) {
+    payload.fitnessWorkoutReminderEnabled = Boolean(
+      updates.fitnessWorkoutReminderEnabled
+    );
+  }
+  if (updates.fitnessWorkoutReminderTime !== undefined) {
+    payload.fitnessWorkoutReminderTime =
+      sanitizeTime(updates.fitnessWorkoutReminderTime) ||
+      DEFAULT_FITNESS_WORKOUT_REMINDER_TIME;
+  }
+  if (updates.fitnessWeighInReminderEnabled !== undefined) {
+    payload.fitnessWeighInReminderEnabled = Boolean(
+      updates.fitnessWeighInReminderEnabled
+    );
+  }
+  if (updates.fitnessWeighInReminderDay !== undefined) {
+    const dayInt = Math.floor(Number(updates.fitnessWeighInReminderDay));
+    payload.fitnessWeighInReminderDay =
+      dayInt >= 0 && dayInt <= 6
+        ? dayInt
+        : DEFAULT_FITNESS_WEIGH_IN_REMINDER_DAY;
+  }
+  if (updates.fitnessWeighInReminderTime !== undefined) {
+    payload.fitnessWeighInReminderTime =
+      sanitizeTime(updates.fitnessWeighInReminderTime) ||
+      DEFAULT_FITNESS_WEIGH_IN_REMINDER_TIME;
+  }
+
+  try {
+    await updateDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateChurchSettings(
+  uid: string,
+  updates: ChurchSettingsPatch
+): Promise<void> {
+  const path = `userSettings/${uid}`;
+  const ref = doc(db, 'userSettings', uid);
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (updates.churchPrayerCategoryByDay !== undefined) {
+    payload.churchPrayerCategoryByDay = sanitizePrayerCategoryByDay(
+      updates.churchPrayerCategoryByDay
+    );
+  }
+  if (updates.churchPrayerReminderEnabled !== undefined) {
+    payload.churchPrayerReminderEnabled = Boolean(
+      updates.churchPrayerReminderEnabled
+    );
+  }
+  if (updates.churchPrayerReminderTime !== undefined) {
+    payload.churchPrayerReminderTime =
+      sanitizeTime(updates.churchPrayerReminderTime) ||
+      DEFAULT_CHURCH_PRAYER_REMINDER_TIME;
+  }
+  if (updates.churchPrayerPinRequired !== undefined) {
+    payload.churchPrayerPinRequired = Boolean(updates.churchPrayerPinRequired);
+  }
+  if (updates.churchDevotionGraceDays !== undefined) {
+    const val = Math.floor(Number(updates.churchDevotionGraceDays));
+    payload.churchDevotionGraceDays = Math.min(3, Math.max(0, Number.isFinite(val) ? val : DEFAULT_CHURCH_DEVOTION_GRACE_DAYS));
+  }
+  if (updates.churchDevotionReminderEnabled !== undefined) {
+    payload.churchDevotionReminderEnabled = Boolean(
+      updates.churchDevotionReminderEnabled
+    );
+  }
+  if (updates.churchDevotionReminderTime !== undefined) {
+    payload.churchDevotionReminderTime =
+      sanitizeTime(updates.churchDevotionReminderTime) ||
+      DEFAULT_CHURCH_DEVOTION_REMINDER_TIME;
+  }
+  if (updates.churchBibleApp !== undefined) {
+    payload.churchBibleApp = sanitizeBibleApp(updates.churchBibleApp);
+  }
+  if (updates.churchBibleCustomUrlTemplate !== undefined) {
+    payload.churchBibleCustomUrlTemplate = updates.churchBibleCustomUrlTemplate
+      .trim()
+      .slice(0, 500);
+  }
+
+  try {
+    await updateDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -645,7 +1314,9 @@ export function subscribeToTasks(
           notes: d.notes ?? '',
           areaId: d.areaId ?? null,
           parentId: d.parentId ?? null,
-          status: (d.status as TaskStatus) || 'open',
+          status: (d.status === 'done' || d.status === 'someday'
+            ? d.status
+            : 'open') as TaskStatus,
           dueDate: d.dueDate ?? null,
           dueTime: d.dueTime ?? null,
           priority: (d.priority as TaskPriority) || 'none',
@@ -655,7 +1326,32 @@ export function subscribeToTasks(
           recurrence: sanitizeRecurrenceRule(d.recurrence),
           seriesId: d.seriesId ?? null,
           completedOccurrences: Number(d.completedOccurrences ?? 0),
+          skippedDates: Array.isArray(d.skippedDates)
+            ? d.skippedDates.filter(
+                (v: unknown): v is string =>
+                  typeof v === 'string' && VALIDATION_LIMITS.DATE_PATTERN.test(v)
+              )
+            : [],
           starredDate: d.starredDate ?? null,
+          clientId: d.clientId ?? null,
+          sessionId: d.sessionId ?? null,
+          waitingOnClient: Boolean(d.waitingOnClient),
+          projectId: d.projectId ?? null,
+          milestoneId: d.milestoneId ?? null,
+          workoutTemplateId: d.workoutTemplateId ?? null,
+          fitnessWorkoutType: d.fitnessWorkoutType ?? null,
+          fitnessDurationMinutes:
+            typeof d.fitnessDurationMinutes === 'number'
+              ? d.fitnessDurationMinutes
+              : null,
+          fitnessPlanDay:
+            typeof d.fitnessPlanDay === 'number' ? d.fitnessPlanDay : null,
+          maintenanceItemId: d.maintenanceItemId ?? null,
+          personId: d.personId ?? null,
+          familyDateId: d.familyDateId ?? null,
+          familyPlanId: d.familyPlanId ?? null,
+          preparationId: d.preparationId ?? null,
+          churchMeetingId: d.churchMeetingId ?? null,
           createdAt: toDateOrNull(d.createdAt),
           updatedAt: toDateOrNull(d.updatedAt),
           completedAt: toDateOrNull(d.completedAt),
@@ -705,6 +1401,29 @@ export async function createTask(uid: string, input: CreateTaskInput): Promise<s
       seriesId,
       completedOccurrences: Math.max(0, Math.floor(Number(input.completedOccurrences ?? 0))),
       starredDate: sanitizeDate(input.starredDate),
+      clientId: input.clientId ?? null,
+      sessionId: input.sessionId ?? null,
+      waitingOnClient: Boolean(input.waitingOnClient),
+      projectId: input.projectId ?? null,
+      milestoneId: input.milestoneId ?? null,
+      workoutTemplateId: input.workoutTemplateId ?? null,
+      fitnessWorkoutType: input.fitnessWorkoutType ?? null,
+      fitnessDurationMinutes:
+        typeof input.fitnessDurationMinutes === 'number'
+          ? Math.max(1, Math.min(1440, Math.round(input.fitnessDurationMinutes)))
+          : null,
+      fitnessPlanDay:
+        typeof input.fitnessPlanDay === 'number' &&
+        input.fitnessPlanDay >= 0 &&
+        input.fitnessPlanDay <= 6
+          ? Math.floor(input.fitnessPlanDay)
+          : null,
+      maintenanceItemId: input.maintenanceItemId ?? null,
+      personId: input.personId ?? null,
+      familyDateId: input.familyDateId ?? null,
+      familyPlanId: input.familyPlanId ?? null,
+      preparationId: input.preparationId ?? null,
+      churchMeetingId: input.churchMeetingId ?? null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       completedAt: null,
@@ -762,6 +1481,21 @@ function appendNextRecurringOccurrenceToBatch(
     seriesId,
     completedOccurrences: nextCompletedOccurrences,
     starredDate: null,
+    clientId: completedOrSkippedTask.clientId ?? null,
+    sessionId: completedOrSkippedTask.sessionId ?? null,
+    waitingOnClient: Boolean(completedOrSkippedTask.waitingOnClient),
+    projectId: completedOrSkippedTask.projectId ?? null,
+    milestoneId: completedOrSkippedTask.milestoneId ?? null,
+    workoutTemplateId: completedOrSkippedTask.workoutTemplateId ?? null,
+    fitnessWorkoutType: completedOrSkippedTask.fitnessWorkoutType ?? null,
+    fitnessDurationMinutes: completedOrSkippedTask.fitnessDurationMinutes ?? null,
+    fitnessPlanDay: completedOrSkippedTask.fitnessPlanDay ?? null,
+    maintenanceItemId: completedOrSkippedTask.maintenanceItemId ?? null,
+    personId: completedOrSkippedTask.personId ?? null,
+    familyDateId: completedOrSkippedTask.familyDateId ?? null,
+    familyPlanId: completedOrSkippedTask.familyPlanId ?? null,
+    preparationId: completedOrSkippedTask.preparationId ?? null,
+    churchMeetingId: completedOrSkippedTask.churchMeetingId ?? null,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     completedAt: null,
@@ -827,6 +1561,21 @@ function appendNextRecurringOccurrenceToBatch(
     seriesId,
     completedOccurrences: nextCompletedOccurrences,
     starredDate: null,
+    clientId: completedOrSkippedTask.clientId ?? null,
+    sessionId: completedOrSkippedTask.sessionId ?? null,
+    waitingOnClient: Boolean(completedOrSkippedTask.waitingOnClient),
+    projectId: completedOrSkippedTask.projectId ?? null,
+    milestoneId: completedOrSkippedTask.milestoneId ?? null,
+    workoutTemplateId: completedOrSkippedTask.workoutTemplateId ?? null,
+    fitnessWorkoutType: completedOrSkippedTask.fitnessWorkoutType ?? null,
+    fitnessDurationMinutes: completedOrSkippedTask.fitnessDurationMinutes ?? null,
+    fitnessPlanDay: completedOrSkippedTask.fitnessPlanDay ?? null,
+    maintenanceItemId: completedOrSkippedTask.maintenanceItemId ?? null,
+    personId: completedOrSkippedTask.personId ?? null,
+    familyDateId: completedOrSkippedTask.familyDateId ?? null,
+    familyPlanId: completedOrSkippedTask.familyPlanId ?? null,
+    preparationId: completedOrSkippedTask.preparationId ?? null,
+    churchMeetingId: completedOrSkippedTask.churchMeetingId ?? null,
     createdAt: new Date(),
     updatedAt: new Date(),
     completedAt: null,
@@ -839,11 +1588,39 @@ export interface ToggleTaskStatusResult {
   createdRecurringTasks: Task[];
 }
 
+const inFlightTaskToggleIds = new Set<string>();
+
+function hasExistingOpenOccurrence(
+  allTasks: Task[],
+  sourceTask: Task,
+  nextDueDate: string
+): boolean {
+  const targetSeriesId = sourceTask.seriesId ?? sourceTask.id;
+  return allTasks.some(
+    (t) =>
+      t.id !== sourceTask.id &&
+      t.parentId === null &&
+      t.status === 'open' &&
+      (t.seriesId === targetSeriesId || t.id === targetSeriesId) &&
+      t.dueDate === nextDueDate
+  );
+}
+
 export async function toggleTaskStatus(
   task: Task,
   allTasks: Task[],
   autoCompleteParent: boolean
 ): Promise<ToggleTaskStatusResult> {
+  const emptyResult: ToggleTaskStatusResult = {
+    completedTaskIds: [],
+    reopenedTasks: [],
+    createdRecurringTasks: [],
+  };
+  if (inFlightTaskToggleIds.has(task.id)) {
+    return emptyResult;
+  }
+  inFlightTaskToggleIds.add(task.id);
+
   const nextStatus: TaskStatus = task.status === 'open' ? 'done' : 'open';
   const path = `tasks/${task.id}`;
   const todayStr = toLocalDateString(new Date());
@@ -879,10 +1656,10 @@ export async function toggleTaskStatus(
         updatedAt: serverTimestamp(),
       });
 
-      // When a recurring task is completed, create the next open occurrence in the same series
+      // When a recurring task is completed, create the next open occurrence unless one already exists
       if (nextStatus === 'done' && task.recurrence) {
         const nextDueDate = getNextOccurrence(task, todayStr);
-        if (nextDueDate) {
+        if (nextDueDate && !hasExistingOpenOccurrence(allTasks, task, nextDueDate)) {
           const spawned = appendNextRecurringOccurrenceToBatch(
             batch,
             task,
@@ -924,7 +1701,10 @@ export async function toggleTaskStatus(
               updatedAt: serverTimestamp(),
             });
             const nextParentDue = getNextOccurrence(parentTask, todayStr);
-            if (nextParentDue) {
+            if (
+              nextParentDue &&
+              !hasExistingOpenOccurrence(allTasks, parentTask, nextParentDue)
+            ) {
               const spawnedParent = appendNextRecurringOccurrenceToBatch(
                 batch,
                 parentTask,
@@ -949,6 +1729,8 @@ export async function toggleTaskStatus(
     return result;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  } finally {
+    inFlightTaskToggleIds.delete(task.id);
   }
 }
 
@@ -993,6 +1775,15 @@ export async function skipRecurringOccurrence(
       const cleanDueTime = sanitizeTime(task.dueTime);
       const cleanRecurrence = sanitizeRecurrenceRule(task.recurrence);
       const effectiveSeriesId = task.seriesId || generateSafeId('series');
+      const existingSkipped = Array.isArray(task.skippedDates)
+        ? task.skippedDates
+        : [];
+      const nextSkippedDates = Array.from(
+        new Set([
+          ...existingSkipped,
+          ...(task.dueDate ? [task.dueDate] : []),
+        ])
+      ).slice(-50);
 
       batch.update(doc(db, 'tasks', task.id), {
         title: task.title,
@@ -1010,6 +1801,7 @@ export async function skipRecurringOccurrence(
         recurrence: cleanRecurrence,
         seriesId: effectiveSeriesId,
         completedOccurrences: task.completedOccurrences ?? 0,
+        skippedDates: nextSkippedDates,
         starredDate: null,
         completedAt: null,
         updatedAt: serverTimestamp(),
@@ -1040,6 +1832,7 @@ export async function skipRecurringOccurrence(
           reminderRules: nextRules,
           recurrence: cleanRecurrence,
           seriesId: effectiveSeriesId,
+          skippedDates: nextSkippedDates,
           starredDate: null,
           completedAt: null,
         },
@@ -1063,6 +1856,46 @@ export async function quickAssignTask(
       dueDate: sanitizeDate(dueDate),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function setTaskSomedayStatus(
+  taskId: string,
+  toSomeday: boolean,
+  dueDateIfActivating?: string | null
+): Promise<void> {
+  const path = `tasks/${taskId}`;
+  try {
+    await updateDoc(doc(db, 'tasks', taskId), {
+      status: toSomeday ? 'someday' : 'open',
+      dueDate: toSomeday ? null : sanitizeDate(dueDateIfActivating),
+      starredDate: null,
+      completedAt: null,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rescheduleTasksToDate(
+  taskIds: string[],
+  dueDate: string
+): Promise<void> {
+  const cleanDate = sanitizeDate(dueDate);
+  if (!cleanDate || taskIds.length === 0) return;
+  const path = 'tasks';
+  try {
+    const batch = writeBatch(db);
+    for (const id of taskIds) {
+      batch.update(doc(db, 'tasks', id), {
+        dueDate: cleanDate,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1135,6 +1968,61 @@ export async function updateTaskDetails(
 
   try {
     const batch = writeBatch(db);
+    const nextClientId =
+      input.clientId !== undefined ? input.clientId : (task.clientId ?? null);
+    const nextSessionId =
+      input.sessionId !== undefined ? input.sessionId : (task.sessionId ?? null);
+    const nextWaitingOnClient =
+      input.waitingOnClient !== undefined
+        ? Boolean(input.waitingOnClient)
+        : Boolean(task.waitingOnClient);
+    const nextProjectId =
+      input.projectId !== undefined ? input.projectId : (task.projectId ?? null);
+    const nextMilestoneId =
+      input.milestoneId !== undefined
+        ? input.milestoneId
+        : (task.milestoneId ?? null);
+    const nextWorkoutTemplateId =
+      input.workoutTemplateId !== undefined
+        ? input.workoutTemplateId
+        : (task.workoutTemplateId ?? null);
+    const nextFitnessWorkoutType =
+      input.fitnessWorkoutType !== undefined
+        ? input.fitnessWorkoutType
+        : (task.fitnessWorkoutType ?? null);
+    const nextFitnessDurationMinutes =
+      input.fitnessDurationMinutes !== undefined
+        ? input.fitnessDurationMinutes
+        : (task.fitnessDurationMinutes ?? null);
+    const nextFitnessPlanDay =
+      input.fitnessPlanDay !== undefined
+        ? input.fitnessPlanDay
+        : (task.fitnessPlanDay ?? null);
+    const nextMaintenanceItemId =
+      input.maintenanceItemId !== undefined
+        ? input.maintenanceItemId
+        : (task.maintenanceItemId ?? null);
+    const nextPersonId =
+      input.personId !== undefined
+        ? input.personId
+        : (task.personId ?? null);
+    const nextFamilyDateId =
+      input.familyDateId !== undefined
+        ? input.familyDateId
+        : (task.familyDateId ?? null);
+    const nextFamilyPlanId =
+      input.familyPlanId !== undefined
+        ? input.familyPlanId
+        : (task.familyPlanId ?? null);
+    const nextPreparationId =
+      input.preparationId !== undefined
+        ? input.preparationId
+        : (task.preparationId ?? null);
+    const nextChurchMeetingId =
+      input.churchMeetingId !== undefined
+        ? input.churchMeetingId
+        : (task.churchMeetingId ?? null);
+
     const payload: Record<string, unknown> = {
       title: cleanTitle,
       notes: cleanNotes,
@@ -1149,7 +2037,22 @@ export async function updateTaskDetails(
       recurrence: cleanRecurrence,
       seriesId: effectiveSeriesId,
       completedOccurrences: task.completedOccurrences ?? 0,
-      starredDate: task.starredDate ?? null,
+      starredDate: input.status === 'someday' ? null : (task.starredDate ?? null),
+      clientId: nextClientId,
+      sessionId: nextSessionId,
+      waitingOnClient: nextWaitingOnClient,
+      projectId: nextProjectId,
+      milestoneId: nextMilestoneId,
+      workoutTemplateId: nextWorkoutTemplateId,
+      fitnessWorkoutType: nextFitnessWorkoutType,
+      fitnessDurationMinutes: nextFitnessDurationMinutes,
+      fitnessPlanDay: nextFitnessPlanDay,
+      maintenanceItemId: nextMaintenanceItemId,
+      personId: nextPersonId,
+      familyDateId: nextFamilyDateId,
+      familyPlanId: nextFamilyPlanId,
+      preparationId: nextPreparationId,
+      churchMeetingId: nextChurchMeetingId,
       updatedAt: serverTimestamp(),
     };
 
@@ -1174,6 +2077,21 @@ export async function updateTaskDetails(
       position: Number(input.position),
       recurrence: cleanRecurrence,
       seriesId: effectiveSeriesId,
+      clientId: nextClientId,
+      sessionId: nextSessionId,
+      waitingOnClient: nextWaitingOnClient,
+      projectId: nextProjectId,
+      milestoneId: nextMilestoneId,
+      workoutTemplateId: nextWorkoutTemplateId,
+      fitnessWorkoutType: nextFitnessWorkoutType,
+      fitnessDurationMinutes: nextFitnessDurationMinutes,
+      fitnessPlanDay: nextFitnessPlanDay,
+      maintenanceItemId: nextMaintenanceItemId,
+      personId: nextPersonId,
+      familyDateId: nextFamilyDateId,
+      familyPlanId: nextFamilyPlanId,
+      preparationId: nextPreparationId,
+      churchMeetingId: nextChurchMeetingId,
     });
 
     // If editing "this_and_future", also propagate template fields to any other open tasks in the same series

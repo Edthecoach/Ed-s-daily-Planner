@@ -35,15 +35,44 @@ interface UserSettingsDoc {
   quietHoursStart?: string;
   quietHoursEnd?: string;
   quietHoursAllowHighPriority?: boolean;
+  weeklyReviewEnabled?: boolean;
+  weeklyReviewDay?: number;
+  weeklyReviewTime?: string;
+  lastWeeklyReviewReminderDate?: string | null;
+  writingDailyWordGoal?: number;
+  writingReminderEnabled?: boolean;
+  writingReminderTime?: string;
+  lastWritingReminderDate?: string | null;
+  writingRestDays?: string[];
+  fitnessWorkoutReminderEnabled?: boolean;
+  fitnessWorkoutReminderTime?: string;
+  lastFitnessWorkoutReminderDate?: string | null;
+  fitnessWeighInReminderEnabled?: boolean;
+  fitnessWeighInReminderDay?: number;
+  fitnessWeighInReminderTime?: string;
+  lastFitnessWeighInReminderDate?: string | null;
+  coachingHideNamesInNotifications?: boolean;
+  churchPrayerReminderEnabled?: boolean;
+  churchPrayerReminderTime?: string;
+  lastChurchPrayerReminderDate?: string | null;
+  churchDevotionReminderEnabled?: boolean;
+  churchDevotionReminderTime?: string;
+  lastChurchDevotionReminderDate?: string | null;
+  backupReminderEnabled?: boolean;
+  lastBackupDate?: string | null;
+  lastBackupReminderDate?: string | null;
   deviceTokens?: DeviceTokenEntry[];
 }
 
 interface ReminderDoc {
   id: string;
   ownerId: string;
-  sourceType: 'task' | 'calendar_event';
+  sourceType: 'task' | 'calendar_event' | 'session' | 'family_date' | 'church_serving';
   taskId: string | null;
   calendarEventId: string | null;
+  sessionId?: string | null;
+  familyDateId?: string | null;
+  serviceRoleId?: string | null;
   seriesId: string | null;
   preset: string;
   title: string;
@@ -80,6 +109,7 @@ function getZonedParts(date: Date, timeZone: string): {
   ymd: string;
   hours: number;
   minutes: number;
+  weekday: number;
 } {
   let tz = timeZone || 'UTC';
   try {
@@ -105,12 +135,28 @@ function getZonedParts(date: Date, timeZone: string): {
   const day = get('day');
   const hours = Number(get('hour')) % 24;
   const minutes = Number(get('minute'));
+  const weekday = new Date(
+    Date.UTC(Number(year), Number(month) - 1, Number(day))
+  ).getUTCDay();
 
   return {
     ymd: `${year}-${month}-${day}`,
     hours,
     minutes,
+    weekday,
   };
+}
+
+function getMondayYmdFromYmd(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const day = utc.getUTCDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const mon = new Date(Date.UTC(y, m - 1, d + diffToMonday));
+  const yyyy = mon.getUTCFullYear();
+  const mm = String(mon.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(mon.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 function isInsideQuietHours(
@@ -172,6 +218,9 @@ async function sendMulticastAndPruneTokens(
   if (payload.data.taskId) queryParams.set('taskId', payload.data.taskId);
   if (payload.data.reminderId) {
     queryParams.set('reminderId', payload.data.reminderId);
+  }
+  if (payload.data.openView) {
+    queryParams.set('openView', payload.data.openView);
   }
   const relativeLink = queryParams.toString() ? `/?${queryParams.toString()}` : '/';
   const fullLink = APP_BASE_URL ? `${APP_BASE_URL}${relativeLink}` : relativeLink;
@@ -320,9 +369,18 @@ export const dispatchCadenceNotifications = onSchedule(
       if (tokens.length === 0) continue;
 
       const isCalendar = rem.sourceType === 'calendar_event';
+      const isSession = rem.sourceType === 'session';
+      const isFamilyDate = rem.sourceType === 'family_date';
+      const isChurchServing = rem.sourceType === 'church_serving';
       const title = isCalendar ? `Upcoming event: ${rem.title}` : rem.title;
       const body = isCalendar
         ? 'Starting soon on your calendar'
+        : isSession
+        ? 'Upcoming coaching session reminder'
+        : isFamilyDate
+        ? 'Upcoming family date reminder'
+        : isChurchServing
+        ? 'Church serving reminder'
         : rem.priority === 'high'
         ? 'High-priority task reminder'
         : 'Task reminder from Cadence';
@@ -336,7 +394,10 @@ export const dispatchCadenceNotifications = onSchedule(
             reminderId: rem.id,
             taskId: rem.taskId || '',
             calendarEventId: rem.calendarEventId || '',
+            sessionId: rem.sessionId || '',
+            serviceRoleId: rem.serviceRoleId || '',
             sourceType: rem.sourceType,
+            openView: isSession ? 'coaching' : isChurchServing ? 'church' : '',
             priority: rem.priority || 'none',
           },
         });
@@ -411,10 +472,20 @@ export const dispatchCadenceNotifications = onSchedule(
             const firstTimedTask = todayTasks
               .filter((t) => t.dueTime)
               .sort((a, b) => String(a.dueTime).localeCompare(String(b.dueTime)))[0];
+            const sanitizeTaskTitleForNotification = (taskData: Record<string, unknown> | undefined): string | null => {
+              if (!taskData || typeof taskData.title !== 'string' || !taskData.title.trim()) {
+                return null;
+              }
+              if (settings.coachingHideNamesInNotifications && taskData.clientId) {
+                return 'Coaching follow-up';
+              }
+              return taskData.title;
+            };
+
             const firstItemTitle =
               firstTimedEvent?.title ||
-              firstTimedTask?.title ||
-              todayTasks[0]?.title ||
+              sanitizeTaskTitleForNotification(firstTimedTask) ||
+              sanitizeTaskTitleForNotification(todayTasks[0]) ||
               todayEvents[0]?.title ||
               null;
 
@@ -474,6 +545,337 @@ export const dispatchCadenceNotifications = onSchedule(
                 tag: `cadence-overdue-${local.ymd}`,
                 data: {
                   sourceType: 'digest',
+                  priority: 'none',
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // 2c. Weekly Review Reminder
+      const reviewEnabled = settings.weeklyReviewEnabled !== false;
+      const reviewDay =
+        typeof settings.weeklyReviewDay === 'number' &&
+        settings.weeklyReviewDay >= 0 &&
+        settings.weeklyReviewDay <= 6
+          ? settings.weeklyReviewDay
+          : 5; // default Friday
+      if (
+        reviewEnabled &&
+        local.weekday === reviewDay &&
+        settings.lastWeeklyReviewReminderDate !== local.ymd
+      ) {
+        const target = parseHHMM(settings.weeklyReviewTime, '16:00');
+        const targetMin = target.hours * 60 + target.minutes;
+        if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+          const weekStart = getMondayYmdFromYmd(local.ymd);
+          const reviewId = `rev_${settings.uid.slice(0, 12)}_${weekStart}`;
+          const reviewSnap = await db.collection('weeklyReviews').doc(reviewId).get();
+          const alreadyDone =
+            reviewSnap.exists &&
+            (reviewSnap.data()?.status === 'complete' ||
+              reviewSnap.data()?.status === 'completed');
+
+          if (!alreadyDone) {
+            const claimedReview = await db.runTransaction(async (tx) => {
+              const fresh = await tx.get(userDoc.ref);
+              if (fresh.data()?.lastWeeklyReviewReminderDate === local.ymd) {
+                return false;
+              }
+              tx.update(userDoc.ref, {
+                lastWeeklyReviewReminderDate: local.ymd,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+              return true;
+            });
+
+            if (claimedReview) {
+              await sendMulticastAndPruneTokens(settings.uid, tokens, {
+                title: 'Your weekly review is ready',
+                body: 'Take a few minutes to look back, clear loose ends, and pick next week’s priorities.',
+                tag: `cadence-weekly-review-${local.ymd}`,
+                data: {
+                  sourceType: 'weekly_review',
+                  openView: 'review',
+                  priority: 'none',
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // 2d. Daily Writing Reminder (automatically skipped if today's goal is met or today is a rest day)
+      if (
+        settings.writingReminderEnabled &&
+        settings.lastWritingReminderDate !== local.ymd
+      ) {
+        const restDays = Array.isArray(settings.writingRestDays)
+          ? settings.writingRestDays
+          : [];
+        const isRestDay = restDays.includes(local.ymd);
+        if (!isRestDay) {
+          const target = parseHHMM(settings.writingReminderTime, '08:00');
+          const targetMin = target.hours * 60 + target.minutes;
+          if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+            const dailyGoal = Math.max(
+              10,
+              Math.floor(Number(settings.writingDailyWordGoal) || 500)
+            );
+            const wordLogsSnap = await db
+              .collection('wordLogs')
+              .where('ownerId', '==', settings.uid)
+              .where('date', '==', local.ymd)
+              .get();
+
+            const wordsToday = wordLogsSnap.docs.reduce(
+              (sum, d) => sum + Math.max(0, Number(d.data()?.words) || 0),
+              0
+            );
+
+            if (wordsToday < dailyGoal) {
+              const claimedWriting = await db.runTransaction(async (tx) => {
+                const fresh = await tx.get(userDoc.ref);
+                if (fresh.data()?.lastWritingReminderDate === local.ymd) {
+                  return false;
+                }
+                tx.update(userDoc.ref, {
+                  lastWritingReminderDate: local.ymd,
+                  updatedAt: FieldValue.serverTimestamp(),
+                });
+                return true;
+              });
+
+              if (claimedWriting) {
+                const remaining = dailyGoal - wordsToday;
+                const body =
+                  wordsToday > 0
+                    ? `You've written ${wordsToday.toLocaleString()} words today — ${remaining.toLocaleString()} left to reach your ${dailyGoal.toLocaleString()}-word goal.`
+                    : `Daily goal: ${dailyGoal.toLocaleString()} words. Open your Writing Projects to log your session.`;
+                await sendMulticastAndPruneTokens(settings.uid, tokens, {
+                  title: 'Time to write — Cadence',
+                  body,
+                  tag: `cadence-writing-${local.ymd}`,
+                  data: {
+                    sourceType: 'writing_reminder',
+                    openView: 'writing',
+                    priority: 'none',
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // 2e. Daily Workout Reminder (automatically skipped if a workout has already been logged today)
+      if (
+        settings.fitnessWorkoutReminderEnabled &&
+        settings.lastFitnessWorkoutReminderDate !== local.ymd
+      ) {
+        const target = parseHHMM(settings.fitnessWorkoutReminderTime, '07:00');
+        const targetMin = target.hours * 60 + target.minutes;
+        if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+          const workoutsTodaySnap = await db
+            .collection('workouts')
+            .where('ownerId', '==', settings.uid)
+            .where('date', '==', local.ymd)
+            .limit(1)
+            .get();
+
+          if (workoutsTodaySnap.empty) {
+            const claimedWorkout = await db.runTransaction(async (tx) => {
+              const fresh = await tx.get(userDoc.ref);
+              if (fresh.data()?.lastFitnessWorkoutReminderDate === local.ymd) {
+                return false;
+              }
+              tx.update(userDoc.ref, {
+                lastFitnessWorkoutReminderDate: local.ymd,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+              return true;
+            });
+
+            if (claimedWorkout) {
+              await sendMulticastAndPruneTokens(settings.uid, tokens, {
+                title: 'Workout reminder — Cadence',
+                body: 'Open Fitness to check today’s planned session or log a quick workout.',
+                tag: `cadence-workout-${local.ymd}`,
+                data: {
+                  sourceType: 'workout_reminder',
+                  openView: 'fitness',
+                  priority: 'none',
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // 2f. Optional Weekly Weigh-In Reminder
+      if (
+        settings.fitnessWeighInReminderEnabled &&
+        settings.lastFitnessWeighInReminderDate !== local.ymd
+      ) {
+        const weighInDay =
+          typeof settings.fitnessWeighInReminderDay === 'number' &&
+          settings.fitnessWeighInReminderDay >= 0 &&
+          settings.fitnessWeighInReminderDay <= 6
+            ? settings.fitnessWeighInReminderDay
+            : 1;
+        const target = parseHHMM(settings.fitnessWeighInReminderTime, '07:30');
+        const targetMin = target.hours * 60 + target.minutes;
+
+        if (
+          local.weekday === weighInDay &&
+          currentMin >= targetMin &&
+          currentMin <= targetMin + 15
+        ) {
+          const claimedWeighIn = await db.runTransaction(async (tx) => {
+            const fresh = await tx.get(userDoc.ref);
+            if (fresh.data()?.lastFitnessWeighInReminderDate === local.ymd) {
+              return false;
+            }
+            tx.update(userDoc.ref, {
+              lastFitnessWeighInReminderDate: local.ymd,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+            return true;
+          });
+
+            if (claimedWeighIn) {
+            await sendMulticastAndPruneTokens(settings.uid, tokens, {
+              title: 'Weekly measurement check-in — Cadence',
+              body: 'Log today’s weigh-in or body measurements in your Fitness area.',
+              tag: `cadence-weighin-${local.ymd}`,
+              data: {
+                sourceType: 'weigh_in_reminder',
+                openView: 'fitness',
+                priority: 'none',
+              },
+            });
+          }
+        }
+      }
+
+      // 2g. Daily Prayer Reminder (strictly private: never include prayer request details)
+      if (
+        settings.churchPrayerReminderEnabled &&
+        settings.lastChurchPrayerReminderDate !== local.ymd
+      ) {
+        const target = parseHHMM(settings.churchPrayerReminderTime, '07:00');
+        const targetMin = target.hours * 60 + target.minutes;
+        if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+          const claimedPrayer = await db.runTransaction(async (tx) => {
+            const fresh = await tx.get(userDoc.ref);
+            if (fresh.data()?.lastChurchPrayerReminderDate === local.ymd) {
+              return false;
+            }
+            tx.update(userDoc.ref, {
+              lastChurchPrayerReminderDate: local.ymd,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+            return true;
+          });
+
+          if (claimedPrayer) {
+            await sendMulticastAndPruneTokens(settings.uid, tokens, {
+              title: 'Time to pray',
+              body: 'Time to pray',
+              tag: `cadence-prayer-${local.ymd}`,
+              data: {
+                sourceType: 'prayer_reminder',
+                openView: 'church',
+                priority: 'none',
+              },
+            });
+          }
+        }
+      }
+
+      // 2h. Daily Devotion Reminder (skipped if already completed today)
+      if (
+        settings.churchDevotionReminderEnabled &&
+        settings.lastChurchDevotionReminderDate !== local.ymd
+      ) {
+        const target = parseHHMM(settings.churchDevotionReminderTime, '06:30');
+        const targetMin = target.hours * 60 + target.minutes;
+        if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+          const devTodaySnap = await db
+            .collection('devotionLogs')
+            .where('ownerId', '==', settings.uid)
+            .where('date', '==', local.ymd)
+            .where('completed', '==', true)
+            .limit(1)
+            .get();
+
+          if (devTodaySnap.empty) {
+            const claimedDevotion = await db.runTransaction(async (tx) => {
+              const fresh = await tx.get(userDoc.ref);
+              if (fresh.data()?.lastChurchDevotionReminderDate === local.ymd) {
+                return false;
+              }
+              tx.update(userDoc.ref, {
+                lastChurchDevotionReminderDate: local.ymd,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+              return true;
+            });
+
+              if (claimedDevotion) {
+              await sendMulticastAndPruneTokens(settings.uid, tokens, {
+                title: 'Daily reading reminder',
+                body: 'Open your Church Devotions tab for today’s passage.',
+                tag: `cadence-devotion-${local.ymd}`,
+                data: {
+                  sourceType: 'devotion_reminder',
+                  openView: 'church',
+                  priority: 'none',
+                },
+              });
+            }
+          }
+        }
+      }
+
+      // 2i. Monthly Backup Reminder (off by default; runs on the 1st of the month at 09:00 local)
+      if (
+        settings.backupReminderEnabled &&
+        local.ymd.endsWith('-01') &&
+        settings.lastBackupReminderDate !== local.ymd
+      ) {
+        const targetMin = 9 * 60;
+        if (currentMin >= targetMin && currentMin <= targetMin + 15) {
+          const needsBackup = (() => {
+            if (!settings.lastBackupDate) return true;
+            const lastMs = Date.parse(`${settings.lastBackupDate}T00:00:00Z`);
+            const nowMs = Date.parse(`${local.ymd}T00:00:00Z`);
+            if (Number.isNaN(lastMs) || Number.isNaN(nowMs)) return true;
+            return nowMs - lastMs >= 25 * 24 * 60 * 60 * 1000;
+          })();
+
+          if (needsBackup) {
+            const claimedBackup = await db.runTransaction(async (tx) => {
+              const fresh = await tx.get(userDoc.ref);
+              if (fresh.data()?.lastBackupReminderDate === local.ymd) {
+                return false;
+              }
+              tx.update(userDoc.ref, {
+                lastBackupReminderDate: local.ymd,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+              return true;
+            });
+
+            if (claimedBackup) {
+              await sendMulticastAndPruneTokens(settings.uid, tokens, {
+                title: 'Monthly backup reminder',
+                body: 'Download a fresh JSON backup of your Cadence planner in Settings.',
+                tag: `cadence-backup-${local.ymd}`,
+                data: {
+                  sourceType: 'backup_reminder',
+                  openView: 'settings',
                   priority: 'none',
                 },
               });

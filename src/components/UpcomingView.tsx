@@ -12,6 +12,8 @@ import {
   sortEventsForDay,
 } from '../utils/calendarUtils';
 import { formatReadableDate, getOffsetDateString } from '../utils/plannerUtils';
+import { Client, Session } from '../coaching/types';
+import { detectUnknownCoachingCalendarEvent } from '../coaching/coachingUtils';
 import { CalendarEventRow } from './CalendarEventRow';
 import { TaskRowItem } from './TaskRowItem';
 
@@ -25,6 +27,13 @@ interface UpcomingViewProps {
   isSyncingCalendar: boolean;
   calendarTokenExpired: boolean;
   calendarSyncError: string | null;
+  clients?: Client[];
+  sessions?: Session[];
+  coachingAreaIds?: Set<string>;
+  onCreateCoachingFromCalendarEvent?: (
+    event: CalendarEvent,
+    guessedName: string
+  ) => void;
   onSyncNow: () => void;
   onReconnectCalendar: () => void;
   onToggleStatus: (task: Task) => void;
@@ -44,6 +53,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   isSyncingCalendar,
   calendarTokenExpired,
   calendarSyncError,
+  clients = [],
+  sessions = [],
+  coachingAreaIds,
+  onCreateCoachingFromCalendarEvent,
   onSyncNow,
   onReconnectCalendar,
   onToggleStatus,
@@ -53,6 +66,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onMakeTaskFromEvent,
 }) => {
   const areasMap = new Map<string, Area>(areas.map((a) => [a.id, a]));
+  const clientsMap = new Map<string, Client>(clients.map((c) => [c.id, c]));
   const calendarsMap = new Map<string, CalendarMapping>(
     calendarSettings.calendars.map((c) => [c.calendarId, c])
   );
@@ -214,17 +228,38 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 ) : (
                   <div>
                     {/* Events first */}
-                    {day.dayEvents.map((ev) => (
-                      <CalendarEventRow
-                        key={ev.id}
-                        event={ev}
-                        areasMap={areasMap}
-                        calendarsMap={calendarsMap}
-                        todayStr={todayStr}
-                        isOverlapping={day.overlapIds.has(ev.id)}
-                        onMakeTaskFromEvent={onMakeTaskFromEvent}
-                      />
-                    ))}
+                    {day.dayEvents.map((ev) => {
+                      const candidate =
+                        coachingAreaIds &&
+                        coachingAreaIds.size > 0 &&
+                        onCreateCoachingFromCalendarEvent
+                          ? detectUnknownCoachingCalendarEvent(
+                              ev,
+                              clients,
+                              sessions,
+                              coachingAreaIds
+                            )
+                          : null;
+                      return (
+                        <CalendarEventRow
+                          key={ev.id}
+                          event={ev}
+                          areasMap={areasMap}
+                          calendarsMap={calendarsMap}
+                          todayStr={todayStr}
+                          isOverlapping={day.overlapIds.has(ev.id)}
+                          unknownCoachingCandidate={
+                            candidate?.isCandidate
+                              ? { guessedName: candidate.guessedName }
+                              : null
+                          }
+                          onMakeTaskFromEvent={onMakeTaskFromEvent}
+                          onCreateCoachingFromEvent={
+                            onCreateCoachingFromCalendarEvent
+                          }
+                        />
+                      );
+                    })}
 
                     {/* Tasks due on this day */}
                     {day.dayTasks.map((task) => (
@@ -233,6 +268,8 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         task={task}
                         allTasks={tasks}
                         areasMap={areasMap}
+                        clientsMap={clientsMap}
+                        useFirstNameOnly={true}
                         todayStr={todayStr}
                         showAreaLabel={true}
                         canStarMore={canStarMore}
