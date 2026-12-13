@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
-import { waitForPendingWrites } from 'firebase/firestore';
+import { enableNetwork, waitForPendingWrites } from 'firebase/firestore';
 import { db } from '../firebase';
 
 type SyncBannerState = 'online' | 'offline' | 'syncing' | 'synced';
@@ -20,7 +20,9 @@ export const OfflineIndicator: React.FC = () => {
 
     const handleOnline = () => {
       setState('syncing');
-      waitForPendingWrites(db)
+      enableNetwork(db)
+        .catch(() => {})
+        .then(() => waitForPendingWrites(db))
         .then(() => {
           setState('synced');
           syncedTimer = window.setTimeout(() => {

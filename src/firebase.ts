@@ -3,32 +3,82 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
   Firestore,
+  FirestoreSettings,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
+  persistentSingleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const app = initializeApp(firebaseConfig);
 
-let firestoreInstance: Firestore;
-try {
-  firestoreInstance = initializeFirestore(
-    app,
-    {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
-} catch {
-  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreInstance(): Firestore {
+  const isBrowser = typeof window !== 'undefined';
+  let isInIframe = false;
+  if (isBrowser) {
+    try {
+      isInIframe = window.self !== window.top;
+    } catch {
+      isInIframe = true;
+    }
+  }
+
+  // Force long-polling in browser environments to prevent 10s WebChannel streaming hangs
+  // behind proxies, mobile carrier NATs, firewalls, or sandboxed preview iframes.
+  const baseSettings: FirestoreSettings = isBrowser
+    ? { experimentalForceLongPolling: true }
+    : {};
+
+  if (!isBrowser || isInIframe) {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          ...baseSettings,
+          localCache: memoryLocalCache(),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+
+  // Top-level browser / installed PWA: enable IndexedDB offline persistence with safe fallbacks.
+  try {
+    return initializeFirestore(
+      app,
+      {
+        ...baseSettings,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          ...baseSettings,
+          localCache: persistentLocalCache({
+            tabManager: persistentSingleTabManager({ forceOwnership: true }),
+          }),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+  }
 }
 
-export const db = firestoreInstance;
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -85,6 +135,9 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
