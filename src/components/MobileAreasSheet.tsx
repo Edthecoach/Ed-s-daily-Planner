@@ -1,5 +1,11 @@
 import React, { useEffect } from 'react';
-import { Archive, Settings as SettingsIcon, X } from 'lucide-react';
+import {
+  Archive,
+  MessageSquare,
+  Mic,
+  Settings as SettingsIcon,
+  X,
+} from 'lucide-react';
 import { Area } from '../types/planner';
 import { AreaIcon } from './AreaIcon';
 
@@ -11,10 +17,12 @@ interface MobileAreasSheetProps {
   somedayCount: number;
   isSomedayActive: boolean;
   isSettingsActive: boolean;
+  isAssistantActive?: boolean;
   onClose: () => void;
   onSelectArea: (areaId: string) => void;
   onSelectSomeday: () => void;
   onSelectSettings: () => void;
+  onSelectAssistant?: (tab?: 'chat' | 'transcribe') => void;
 }
 
 export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
@@ -25,10 +33,12 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
   somedayCount,
   isSomedayActive,
   isSettingsActive,
+  isAssistantActive = false,
   onClose,
   onSelectArea,
   onSelectSomeday,
   onSelectSettings,
+  onSelectAssistant,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -126,6 +136,38 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
               );
             })}
           </div>
+
+          {onSelectAssistant && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectAssistant('chat');
+                  onClose();
+                }}
+                className={`min-h-[56px] px-4 py-3 rounded-2xl border flex items-center gap-2.5 text-[15px] font-medium transition-colors active:scale-[0.98] ${
+                  isAssistantActive
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
+                    : 'bg-sky-50/80 dark:bg-sky-950/30 border-sky-200/80 dark:border-sky-900/60 text-sky-900 dark:text-sky-100'
+                }`}
+              >
+                <MessageSquare className="w-5 h-5 shrink-0" />
+                <span className="truncate">Assistant</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectAssistant('transcribe');
+                  onClose();
+                }}
+                className="min-h-[56px] px-4 py-3 rounded-2xl border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2.5 text-[15px] font-medium transition-colors active:scale-[0.98]"
+              >
+                <Mic className="w-5 h-5 shrink-0 text-sky-600 dark:text-sky-400" />
+                <span className="truncate">Transcribe</span>
+              </button>
+            </div>
+          )}
 
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3">
             <button

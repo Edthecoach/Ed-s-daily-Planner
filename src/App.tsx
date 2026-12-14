@@ -20,6 +20,8 @@ import {
   ClipboardCheck,
   Keyboard,
   LayoutGrid,
+  MessageSquare,
+  Mic,
   Search,
   Settings as SettingsIcon,
   Plus,
@@ -167,6 +169,10 @@ const WeeklyReviewView = lazy(() =>
 const SomedayView = lazy(() =>
   import('./components/SomedayView').then((m) => ({ default: m.SomedayView }))
 );
+const AssistantView = lazy(() =>
+  import('./components/AssistantView').then((m) => ({ default: m.AssistantView }))
+);
+import type { AssistantTabId } from './components/AssistantView';
 import {
   saveWeeklyReview,
   subscribeToWeeklyReviews,
@@ -334,6 +340,7 @@ type ActiveRoute =
   | { type: 'upcoming' }
   | { type: 'review' }
   | { type: 'someday' }
+  | { type: 'assistant'; tab?: AssistantTabId }
   | { type: 'area'; areaId: string }
   | { type: 'settings' };
 
@@ -548,6 +555,10 @@ function PlannerShell() {
       setRoute({ type: 'review' });
     } else if (openView === 'capture') {
       setQuickCaptureOpen(true);
+    } else if (openView === 'assistant') {
+      setRoute({ type: 'assistant', tab: 'chat' });
+    } else if (openView === 'transcribe') {
+      setRoute({ type: 'assistant', tab: 'transcribe' });
     }
     if (taskId || action || openView || sessionId) {
       if (
@@ -3679,6 +3690,21 @@ function PlannerShell() {
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setRoute({ type: 'assistant', tab: 'chat' })}
+              className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between text-sm font-medium transition-colors ${
+                route.type === 'assistant'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span className="truncate">Assistant & Voice</span>
+              </span>
+            </button>
           </div>
 
           <div className="space-y-1">
@@ -3770,6 +3796,18 @@ function PlannerShell() {
 
           <div className="flex items-center gap-1.5 shrink-0">
             <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setRoute({ type: 'assistant', tab: 'chat' })}
+              aria-label="Open Assistant and Voice Transcription"
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                route.type === 'assistant'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <MessageSquare className="w-5.5 h-5.5" />
+            </button>
             <button
               type="button"
               onClick={() => setRoute({ type: 'settings' })}
@@ -4123,6 +4161,21 @@ function PlannerShell() {
             </Suspense>
             </ErrorBoundary>
           )}
+
+          {route.type === 'assistant' && (
+            <ErrorBoundary moduleName="Assistant & Voice" resetKey="assistant">
+            <Suspense fallback={<LoadingSkeleton variant="page" />}>
+            <AssistantView
+              initialTab={route.tab}
+              todayStr={todayStr}
+              areas={areas}
+              tasks={tasks}
+              events={calendarEvents}
+              onAddTaskToInbox={handleAddTaskToInbox}
+            />
+            </Suspense>
+            </ErrorBoundary>
+          )}
         </div>
       </main>
 
@@ -4189,17 +4242,36 @@ function PlannerShell() {
                 <span>Quick add prayer</span>
               </button>
             )}
+            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setFabMenuOpen(false);
+                setRoute({ type: 'assistant', tab: 'chat' });
+              }}
+              className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
+            >
+              <MessageSquare className="w-5 h-5 sm:w-4 sm:h-4 text-sky-600 dark:text-sky-400" />
+              <span>Ask assistant</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setFabMenuOpen(false);
+                setRoute({ type: 'assistant', tab: 'transcribe' });
+              }}
+              className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
+            >
+              <Mic className="w-5 h-5 sm:w-4 sm:h-4 text-indigo-600 dark:text-indigo-400" />
+              <span>Transcribe voice</span>
+            </button>
           </div>
         )}
         <button
           type="button"
-          onClick={() => {
-            if (primaryFitnessAreaId || primaryChurchAreaId) {
-              setFabMenuOpen((prev) => !prev);
-            } else {
-              setQuickCaptureOpen(true);
-            }
-          }}
+          onClick={() => setFabMenuOpen((prev) => !prev)}
           aria-label={fabMenuOpen ? 'Close quick actions' : 'Quick actions'}
           aria-expanded={fabMenuOpen}
           className="w-[60px] h-[60px] lg:w-14 lg:h-14 rounded-2xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 shadow-lg hover:opacity-95 active:scale-95 transition-transform flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
@@ -4499,10 +4571,12 @@ function PlannerShell() {
         somedayCount={somedayCount}
         isSomedayActive={route.type === 'someday'}
         isSettingsActive={route.type === 'settings'}
+        isAssistantActive={route.type === 'assistant'}
         onClose={() => setMobileAreasOpen(false)}
         onSelectArea={(areaId) => setRoute({ type: 'area', areaId })}
         onSelectSomeday={() => setRoute({ type: 'someday' })}
         onSelectSettings={() => setRoute({ type: 'settings' })}
+        onSelectAssistant={(tab) => setRoute({ type: 'assistant', tab: tab || 'chat' })}
       />
     </div>
   );
