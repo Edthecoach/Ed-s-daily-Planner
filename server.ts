@@ -168,9 +168,16 @@ async function startServer() {
       wss.handleUpgrade(request, socket, head, (ws) => {
         attachLiveTranscriptionSession(ws);
       });
-    } else {
-      socket.destroy();
+      return;
     }
+
+    // Let Vite's own WebSocket listener handle dev client connections (vite-hmr / vite-ping)
+    const protocol = request.headers['sec-websocket-protocol'];
+    if (!IS_PROD && (protocol === 'vite-hmr' || protocol === 'vite-ping')) {
+      return;
+    }
+
+    socket.destroy();
   });
 
   if (!IS_PROD) {
@@ -178,7 +185,11 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        allowedHosts: true,
         hmr: false,
+        ws: {
+          server,
+        },
       },
       appType: 'spa',
     });
