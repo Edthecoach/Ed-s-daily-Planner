@@ -156,8 +156,8 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
         }
         className="relative touch-pan-y bg-white dark:bg-slate-900 transition-colors group-hover:bg-slate-50/70 dark:group-hover:bg-slate-800/40"
       >
-        <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 min-h-[60px]">
-          {/* Checkbox (44x44px touch target) */}
+        <div className="flex items-center gap-2 px-3 sm:px-4 py-3 sm:py-2.5 min-h-[68px] sm:min-h-[60px]">
+          {/* Checkbox (48x48px mobile touch target) */}
           <button
             type="button"
             onClick={(e) => {
@@ -169,10 +169,10 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                 ? `Mark "${task.title}" as open`
                 : `Mark "${task.title}" as done`
             }
-            className="min-h-[44px] min-w-[44px] -ml-1 flex items-center justify-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-500"
+            className="min-h-[48px] min-w-[48px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 sm:-ml-1 flex items-center justify-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-500"
           >
             <span
-              className={`w-5 h-5 rounded-md flex items-center justify-center border transition-all duration-150 ${
+              className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center border-2 sm:border transition-all duration-150 ${
                 isDone
                   ? 'bg-slate-900 border-slate-900 text-white dark:bg-sky-500 dark:border-sky-500 dark:text-slate-950'
                   : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 group-hover:border-slate-400'
@@ -183,7 +183,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                   : undefined
               }
             >
-              {isDone && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+              {isDone && <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />}
             </span>
           </button>
 
@@ -195,14 +195,14 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
           >
             {/* Small parent task label when a subtask appears on its own row */}
             {parentTask && (
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mb-0.5">
+              <div className="text-xs sm:text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mb-0.5">
                 {parentTask.title}
               </div>
             )}
 
             <div className="flex items-center gap-1.5">
               <span
-                className={`text-[15px] font-medium leading-snug break-words ${
+                className={`text-base sm:text-[15px] font-medium leading-snug break-words ${
                   isDone
                     ? 'line-through text-slate-400 dark:text-slate-500'
                     : 'text-slate-900 dark:text-slate-100'
@@ -369,14 +369,14 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                     ? 'Remove from Top 3 for today'
                     : 'Star for Top 3 today'
                 }
-                className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
                   isStarredToday
                     ? 'text-amber-500 opacity-100'
                     : 'text-slate-400 hover:text-amber-500 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-25'
                 }`}
               >
                 <Star
-                  className={`w-4 h-4 ${isStarredToday ? 'fill-current' : ''}`}
+                  className={`w-5 h-5 sm:w-4 sm:h-4 ${isStarredToday ? 'fill-current' : ''}`}
                 />
               </button>
             )}
@@ -391,13 +391,13 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                 }}
                 title="Reschedule task"
                 aria-label="Reschedule task"
-                className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
                   rescheduleOpen
                     ? 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 opacity-100'
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
                 }`}
               >
-                <CalendarClock className="w-4 h-4" />
+                <CalendarClock className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
             )}
 
@@ -405,38 +405,38 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
               type="button"
               onClick={() => onSelectTask(task)}
               aria-label={`Open details for ${task.title}`}
-              className="min-h-[44px] min-w-[36px] -mr-1 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="min-h-[44px] min-w-[38px] sm:min-w-[36px] -mr-1 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-5 h-5 sm:w-4 sm:h-4" />
             </button>
           </div>
         </div>
 
         {/* Reschedule Options Bar (opened via swipe left on mobile or hover button on desktop) */}
         {rescheduleOpen && onQuickAssign && !isDone && (
-          <div className="px-4 pb-3 pt-1 bg-slate-50/90 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+          <div className="px-4 pb-3.5 pt-2 bg-slate-50/90 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
+              <span className="text-xs sm:text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
                 Reschedule:
               </span>
               <button
                 type="button"
                 onClick={() => handleRescheduleTo(todayStr)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 Today
               </button>
               <button
                 type="button"
                 onClick={() => handleRescheduleTo(tomorrowStr)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 Tomorrow
               </button>
               <button
                 type="button"
                 onClick={() => handleRescheduleTo(nextWeekStr)}
-                className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 Next Week
               </button>
@@ -444,7 +444,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                 <button
                   type="button"
                   onClick={() => setCustomDateOpen(true)}
-                  className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   Pick a Date
                 </button>
@@ -458,7 +458,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                     }
                   }}
                   aria-label="Pick reschedule date"
-                  className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                  className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
                 />
               )}
             </div>
@@ -470,23 +470,23 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                 setCustomDateOpen(false);
               }}
               aria-label="Close reschedule menu"
-              className="min-h-[32px] min-w-[32px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="min-h-[42px] min-w-[42px] sm:min-h-[32px] sm:min-w-[32px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         )}
 
         {/* One-Tap Quick Triage Bar for Inbox tasks */}
         {showQuickTriage && onQuickAssign && !isDone && (
-          <div className="px-4 pb-3 pt-0.5 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-slate-400 dark:text-slate-500 mr-1">
+          <div className="px-4 pb-3.5 pt-1 flex flex-wrap items-center gap-2 sm:gap-1.5">
+            <span className="text-xs sm:text-[11px] text-slate-400 dark:text-slate-500 mr-1">
               Due:
             </span>
             <button
               type="button"
               onClick={() => onQuickAssign(task.id, task.areaId, todayStr)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 task.dueDate === todayStr
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -497,7 +497,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
             <button
               type="button"
               onClick={() => onQuickAssign(task.id, task.areaId, tomorrowStr)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 task.dueDate === tomorrowStr
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -508,7 +508,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
             <button
               type="button"
               onClick={() => onQuickAssign(task.id, task.areaId, nextWeekStr)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 task.dueDate === nextWeekStr
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -519,7 +519,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
 
             {activeAreas.length > 0 && (
               <>
-                <span className="text-[11px] text-slate-400 dark:text-slate-500 ml-2 mr-1">
+                <span className="text-xs sm:text-[11px] text-slate-400 dark:text-slate-500 ml-1 sm:ml-2 mr-1">
                   Move to:
                 </span>
                 {activeAreas.map((areaItem) => (
@@ -529,10 +529,10 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                     onClick={() =>
                       onQuickAssign(task.id, areaItem.id, task.dueDate)
                     }
-                    className="min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[40px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
+                      className="w-2.5 h-2.5 sm:w-2 sm:h-2 rounded-full shrink-0"
                       style={{ backgroundColor: areaItem.color }}
                     />
                     {areaItem.name}

@@ -9,9 +9,36 @@
   }
 
   html {
+    font-size: 16px;
     overflow-x: clip;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  /* Comfortable larger base scale on mobile phones (< 640px) */
+  @media (max-width: 639px) {
+    html {
+      font-size: 18px;
+    }
+  }
+
+  /* Optional per-device text size overrides from Settings */
+  html[data-text-scale='compact'] {
+    font-size: 15px;
+  }
+  @media (max-width: 639px) {
+    html[data-text-scale='compact'] {
+      font-size: 16px;
+    }
+  }
+
+  html[data-text-scale='large'] {
+    font-size: 17.5px;
+  }
+  @media (max-width: 639px) {
+    html[data-text-scale='large'] {
+      font-size: 20px;
+    }
   }
 
   body {
@@ -69,12 +96,25 @@
   }
 }
 
-/* Prevent mobile browser auto-zoom when focusing inputs */
+/* Mobile legibility floors and input comfort (< 640px) */
 @media (max-width: 639px) {
+  /* Prevent mobile browser auto-zoom and make text fields roomy */
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
   select,
   textarea {
-    font-size: 16px;
+    font-size: max(16px, 0.95rem);
+  }
+
+  /* Lift hardcoded 10px/11px micro-text across life-area modules to a readable phone floor */
+  .text-\[10px\],
+  .text-\[11px\] {
+    font-size: 0.78rem;
+    line-height: 1.3;
+  }
+
+  /* Ensure module tab buttons and compact action buttons stay easy to tap */
+  [role='tab'] {
+    min-height: 44px;
   }
 }
 

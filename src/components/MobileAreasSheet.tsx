@@ -75,7 +75,7 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
 
         {/* Scrollable Area Grid */}
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             {areas.map((area) => {
               const isSelected = activeAreaId === area.id;
               const count = openTasksByArea.get(area.id) || 0;
@@ -87,14 +87,14 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
                     onSelectArea(area.id);
                     onClose();
                   }}
-                  className={`min-h-[60px] px-3.5 py-3 rounded-2xl border text-left flex items-center gap-3 transition-colors active:scale-[0.98] ${
+                  className={`min-h-[70px] px-3.5 py-3.5 rounded-2xl border text-left flex items-center gap-3 transition-colors active:scale-[0.98] ${
                     isSelected
                       ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                       : 'bg-slate-50/90 dark:bg-slate-800/60 border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
                   <span
-                    className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
                     style={{
                       backgroundColor: isSelected
                         ? 'rgba(255,255,255,0.16)'
@@ -102,14 +102,14 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
                       color: isSelected ? 'currentColor' : area.color,
                     }}
                   >
-                    <AreaIcon name={area.icon} className="w-4.5 h-4.5" />
+                    <AreaIcon name={area.icon} className="w-5 h-5" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold truncate">
+                    <span className="block text-[15px] font-semibold truncate">
                       {area.name}
                     </span>
                     <span
-                      className={`block text-[11px] tabular-nums ${
+                      className={`block text-xs tabular-nums ${
                         isSelected
                           ? 'opacity-75'
                           : 'text-slate-500 dark:text-slate-400'
@@ -127,21 +127,21 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
             })}
           </div>
 
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2.5">
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => {
                 onSelectSomeday();
                 onClose();
               }}
-              className={`min-h-[52px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-sm font-medium transition-colors active:scale-[0.98] ${
+              className={`min-h-[56px] px-4 py-3 rounded-2xl border flex items-center justify-between gap-2 text-[15px] font-medium transition-colors active:scale-[0.98] ${
                 isSomedayActive
                   ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
               }`}
             >
-              <span className="inline-flex items-center gap-2 truncate">
-                <Archive className="w-4 h-4 shrink-0" />
+              <span className="inline-flex items-center gap-2.5 truncate">
+                <Archive className="w-5 h-5 shrink-0" />
                 <span className="truncate">Someday</span>
               </span>
               {somedayCount > 0 && (
@@ -157,13 +157,13 @@ export const MobileAreasSheet: React.FC<MobileAreasSheetProps> = ({
                 onSelectSettings();
                 onClose();
               }}
-              className={`min-h-[52px] px-3.5 py-2.5 rounded-2xl border flex items-center gap-2 text-sm font-medium transition-colors active:scale-[0.98] ${
+              className={`min-h-[56px] px-4 py-3 rounded-2xl border flex items-center gap-2.5 text-[15px] font-medium transition-colors active:scale-[0.98] ${
                 isSettingsActive
                   ? 'bg-slate-900 text-white border-slate-900 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
               }`}
             >
-              <SettingsIcon className="w-4 h-4 shrink-0" />
+              <SettingsIcon className="w-5 h-5 shrink-0" />
               <span className="truncate">Settings</span>
             </button>
           </div>

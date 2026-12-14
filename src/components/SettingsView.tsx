@@ -81,6 +81,11 @@ import {
 } from '../church/types';
 import { getDeviceNotificationStatus } from '../services/notificationService';
 import { formatHHMMDisplay } from '../utils/reminderUtils';
+import {
+  applyTextScale,
+  getSavedTextScale,
+  TextScaleMode,
+} from '../utils/displayScale';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { AreaIcon } from './AreaIcon';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -241,6 +246,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const [, setStatusRefreshTick] = useState(0);
   const pwaInstall = usePWAInstall();
+  const [textScale, setTextScale] = useState<TextScaleMode>(() =>
+    getSavedTextScale()
+  );
+
+  const handleSelectTextScale = (nextMode: TextScaleMode) => {
+    setTextScale(nextMode);
+    applyTextScale(nextMode);
+  };
 
   // Coaching Settings State
   const [attentionDaysDraft, setAttentionDaysDraft] = useState<number>(
@@ -1536,6 +1549,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Text &amp; UI size
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Saved on this device only, so your phone can stay larger than your desktop.
+            </p>
+          </div>
+          <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            {(
+              [
+                { mode: 'compact', label: 'Compact' },
+                { mode: 'comfortable', label: 'Comfortable' },
+                { mode: 'large', label: 'Large' },
+              ] as { mode: TextScaleMode; label: string }[]
+            ).map(({ mode, label }) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleSelectTextScale(mode)}
+                className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium inline-flex items-center justify-center transition-colors whitespace-nowrap shrink-0 ${
+                  textScale === mode
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
                 {label}
               </button>
             ))}

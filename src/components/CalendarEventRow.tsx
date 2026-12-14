@@ -81,13 +81,13 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
 
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
+              <span className="text-base sm:text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
                 {event.title || '(No title)'}
               </span>
 
               {isOverlapping && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                <span className="inline-flex items-center gap-1 text-xs sm:text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
                   Overlaps
                 </span>
               )}
@@ -119,7 +119,7 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1 max-w-[220px] truncate">
-                    <MapPin className="w-3 h-3 shrink-0" />
+                    <MapPin className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
                     <span className="truncate">{event.location}</span>
                   </span>
                 </>
@@ -140,9 +140,9 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
                 )
               }
               title="Create client or session from this event"
-              className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              <UserPlus className="w-3.5 h-3.5" />
+              <UserPlus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden md:inline">Create client or session</span>
               <span className="md:hidden">Coaching</span>
             </button>
@@ -153,16 +153,16 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
             onClick={handleMakeTask}
             disabled={creatingTask}
             title="Make task from event"
-            className="min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
             {createdFeedback ? (
               <>
-                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-emerald-600 dark:text-emerald-400" />
                 <span className="text-emerald-600 dark:text-emerald-400">Added</span>
               </>
             ) : (
               <>
-                <ListPlus className="w-3.5 h-3.5" />
+                <ListPlus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 <span className="hidden sm:inline">Make task</span>
               </>
             )}
@@ -175,9 +175,9 @@ export const CalendarEventRow: React.FC<CalendarEventRowProps> = ({
               rel="noopener noreferrer"
               title="Open in Google Calendar"
               aria-label={`Open ${event.title} in Google Calendar`}
-              className="min-h-[36px] min-w-[36px] px-2 py-1.5 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] px-2 py-1.5 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 transition-colors"
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </a>
           )}
         </div>

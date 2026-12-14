@@ -3756,14 +3756,14 @@ function PlannerShell() {
 
       {/* Mobile Header */}
       <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
-        <div className="h-13 px-4 flex items-center justify-between gap-3">
+        <div className="h-[54px] px-4 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => setRoute({ type: 'today' })}
-            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-2 min-h-[44px]"
+            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-2.5 min-h-[44px]"
           >
-            <span className="w-6 h-6 rounded-md bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center">
-              <CheckSquare className="w-3.5 h-3.5" />
+            <span className="w-7 h-7 rounded-lg bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 flex items-center justify-center">
+              <CheckSquare className="w-4 h-4" />
             </span>
             Cadence
           </button>
@@ -3780,7 +3780,7 @@ function PlannerShell() {
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              <SettingsIcon className="w-5 h-5" />
+              <SettingsIcon className="w-6 h-6" />
             </button>
           </div>
         </div>
@@ -4134,12 +4134,12 @@ function PlannerShell() {
           aria-hidden="true"
         />
       )}
-      <div className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-8 z-40 flex flex-col items-end gap-2">
+      <div className="fixed right-4 bottom-[calc(4.9rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-8 z-40 flex flex-col items-end gap-2">
         {fabMenuOpen && (
           <div
             role="menu"
             aria-label="Quick actions"
-            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 min-w-[210px] space-y-1"
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-2 min-w-[230px] space-y-1"
           >
             <button
               type="button"
@@ -4148,9 +4148,9 @@ function PlannerShell() {
                 setFabMenuOpen(false);
                 setQuickCaptureOpen(true);
               }}
-              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
+              className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
             >
-              <CheckSquare className="w-4 h-4 text-slate-500" />
+              <CheckSquare className="w-5 h-5 sm:w-4 sm:h-4 text-slate-500" />
               <span>New task</span>
             </button>
             {primaryFitnessAreaId && (
@@ -4165,9 +4165,9 @@ function PlannerShell() {
                       : primaryFitnessAreaId;
                   setQuickWorkoutAreaId(targetFitnessAreaId);
                 }}
-                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
+                className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
               >
-                <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <Activity className="w-5 h-5 sm:w-4 sm:h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Quick log workout</span>
               </button>
             )}
@@ -4183,9 +4183,9 @@ function PlannerShell() {
                       : primaryChurchAreaId;
                   setQuickPrayerAreaId(targetChurchAreaId);
                 }}
-                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl text-left text-sm sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-2.5"
+                className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
               >
-                <Heart className="w-4 h-4 text-rose-500" />
+                <Heart className="w-5 h-5 sm:w-4 sm:h-4 text-rose-500" />
                 <span>Quick add prayer</span>
               </button>
             )}
@@ -4202,12 +4202,12 @@ function PlannerShell() {
           }}
           aria-label={fabMenuOpen ? 'Close quick actions' : 'Quick actions'}
           aria-expanded={fabMenuOpen}
-          className="w-14 h-14 rounded-2xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 shadow-lg hover:opacity-95 active:scale-95 transition-transform flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          className="w-[60px] h-[60px] lg:w-14 lg:h-14 rounded-2xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 shadow-lg hover:opacity-95 active:scale-95 transition-transform flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
         >
           {fabMenuOpen ? (
-            <X className="w-6 h-6 stroke-[2.5]" />
+            <X className="w-7 h-7 lg:w-6 lg:h-6 stroke-[2.5]" />
           ) : (
-            <Plus className="w-6 h-6 stroke-[2.5]" />
+            <Plus className="w-7 h-7 lg:w-6 lg:h-6 stroke-[2.5]" />
           )}
         </button>
       </div>
@@ -4217,25 +4217,25 @@ function PlannerShell() {
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-30 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800"
       >
-        <div className="grid grid-cols-5 items-center h-15 px-1">
+        <div className="grid grid-cols-5 items-center h-[62px] px-1">
           <button
             type="button"
             onClick={() => setRoute({ type: 'today' })}
-            className={`relative min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+            className={`relative min-h-[52px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
               route.type === 'today'
                 ? 'text-sky-600 dark:text-sky-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
             <span className="relative">
-              <CalendarCheck className="w-5 h-5" />
+              <CalendarCheck className="w-[22px] h-[22px]" />
               {todayAndInboxCount > 0 && (
-                <span className="absolute -top-1 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-sky-600 dark:bg-sky-500 text-white dark:text-slate-950 text-[9px] font-bold tabular-nums flex items-center justify-center">
+                <span className="absolute -top-1.5 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-sky-600 dark:bg-sky-500 text-white dark:text-slate-950 text-[10px] leading-none font-bold tabular-nums flex items-center justify-center">
                   {todayAndInboxCount > 99 ? '99+' : todayAndInboxCount}
                 </span>
               )}
             </span>
-            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+            <span className="text-[11.5px] leading-tight tracking-tight mt-1 whitespace-nowrap">
               Today
             </span>
           </button>
@@ -4243,14 +4243,14 @@ function PlannerShell() {
           <button
             type="button"
             onClick={() => setRoute({ type: 'upcoming' })}
-            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+            className={`min-h-[52px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
               route.type === 'upcoming'
                 ? 'text-sky-600 dark:text-sky-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <CalendarDays className="w-5 h-5" />
-            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+            <CalendarDays className="w-[22px] h-[22px]" />
+            <span className="text-[11.5px] leading-tight tracking-tight mt-1 whitespace-nowrap">
               Upcoming
             </span>
           </button>
@@ -4260,7 +4260,7 @@ function PlannerShell() {
             onClick={() => setMobileAreasOpen(true)}
             aria-expanded={mobileAreasOpen}
             aria-label="Open life areas menu"
-            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+            className={`min-h-[52px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
               route.type === 'area' || route.type === 'someday' || mobileAreasOpen
                 ? 'text-slate-900 dark:text-slate-100 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -4271,12 +4271,12 @@ function PlannerShell() {
                 className="flex items-center justify-center"
                 style={{ color: currentArea.color }}
               >
-                <AreaIcon name={currentArea.icon} className="w-5 h-5" />
+                <AreaIcon name={currentArea.icon} className="w-[22px] h-[22px]" />
               </span>
             ) : (
-              <LayoutGrid className="w-5 h-5" />
+              <LayoutGrid className="w-[22px] h-[22px]" />
             )}
-            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap max-w-[68px] truncate">
+            <span className="text-[11.5px] leading-tight tracking-tight mt-1 whitespace-nowrap max-w-[68px] truncate">
               {route.type === 'area' && currentArea
                 ? currentArea.name
                 : route.type === 'someday'
@@ -4288,14 +4288,14 @@ function PlannerShell() {
           <button
             type="button"
             onClick={() => setRoute({ type: 'review' })}
-            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+            className={`min-h-[52px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
               route.type === 'review'
                 ? 'text-sky-600 dark:text-sky-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <ClipboardCheck className="w-5 h-5" />
-            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+            <ClipboardCheck className="w-[22px] h-[22px]" />
+            <span className="text-[11.5px] leading-tight tracking-tight mt-1 whitespace-nowrap">
               Review
             </span>
           </button>
@@ -4304,14 +4304,14 @@ function PlannerShell() {
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Search planner"
-            className={`min-h-[48px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
+            className={`min-h-[52px] px-1 py-1 rounded-xl flex flex-col items-center justify-center transition-colors active:scale-95 ${
               searchOpen
                 ? 'text-sky-600 dark:text-sky-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <Search className="w-5 h-5" />
-            <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+            <Search className="w-[22px] h-[22px]" />
+            <span className="text-[11.5px] leading-tight tracking-tight mt-1 whitespace-nowrap">
               Search
             </span>
           </button>

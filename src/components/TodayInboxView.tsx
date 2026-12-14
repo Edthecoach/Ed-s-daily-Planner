@@ -783,10 +783,10 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
       {/* Greeting, Today's Date, and Tasks Left Today */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-3xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {getGreetingForCurrentTime()}
           </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1 text-base sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
             {new Date().toLocaleDateString(undefined, {
               weekday: 'long',
               month: 'long',
@@ -807,12 +807,12 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
         <div
           role="group"
           aria-label="Group today tasks by"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 self-start sm:self-auto"
+          className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800"
         >
           <button
             type="button"
             onClick={() => setGroupingMode('area')}
-            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
               groupingMode === 'area'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -823,18 +823,18 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           <button
             type="button"
             onClick={() => setGroupingMode('timeOfDay')}
-            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
               groupingMode === 'timeOfDay'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            By Time of Day
+            Time of Day
           </button>
           <button
             type="button"
             onClick={() => setGroupingMode('timeline')}
-            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
               groupingMode === 'timeline'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -962,7 +962,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 key={item.id}
                 className="px-4 py-3 flex items-center justify-between gap-3"
               >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                   {item.task ? (
                     <button
                       type="button"
@@ -972,26 +972,30 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           ? `Mark ${item.title} open`
                           : `Complete ${item.title}`
                       }
-                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
-                        item.isDone
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 hover:border-sky-500'
-                      }`}
+                      className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center shrink-0 rounded-xl"
                     >
-                      {item.isDone && <Check className="w-3.5 h-3.5" />}
+                      <span
+                        className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md border-2 sm:border flex items-center justify-center transition-colors ${
+                          item.isDone
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'border-slate-300 dark:border-slate-600 hover:border-sky-500'
+                        }`}
+                      >
+                        {item.isDone && <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5" />}
+                      </span>
                     </button>
                   ) : (
-                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
                   )}
 
                   <button
                     type="button"
                     disabled={!item.task}
                     onClick={() => item.task && onSelectTask(item.task)}
-                    className="text-left min-w-0 flex-1 disabled:cursor-default"
+                    className="text-left min-w-0 flex-1 py-1 disabled:cursor-default"
                   >
                     <span
-                      className={`text-sm font-medium block truncate ${
+                      className={`text-base sm:text-sm font-medium block truncate ${
                         item.isDone
                           ? 'line-through text-slate-400 dark:text-slate-500'
                           : 'text-slate-900 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400'
@@ -2486,12 +2490,12 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                   onChange={(e) => setInboxDraft(e.target.value)}
                   placeholder="Capture a task to Inbox..."
                   maxLength={300}
-                  className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="flex-1 min-h-[48px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
                 />
                 <button
                   type="submit"
                   disabled={!inboxDraft.trim() || isSubmitting}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[48px] sm:min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm sm:text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-4 h-4" />
                   Add

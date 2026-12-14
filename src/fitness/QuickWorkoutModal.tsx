@@ -87,7 +87,7 @@ export const QuickWorkoutModal: React.FC<QuickWorkoutModalProps> = ({
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">
               Workout Type
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {WORKOUT_TYPE_ORDER.map((t) => {
                 const active = type === t;
                 return (
@@ -95,7 +95,7 @@ export const QuickWorkoutModal: React.FC<QuickWorkoutModalProps> = ({
                     key={t}
                     type="button"
                     onClick={() => handleSelectType(t)}
-                    className={`px-2 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                    className={`min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-xl text-sm sm:text-xs font-medium border transition-colors ${
                       active
                         ? 'border-orange-500 bg-orange-50 dark:bg-orange-500/15 text-orange-700 dark:text-orange-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
