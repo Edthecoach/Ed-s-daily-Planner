@@ -2,10 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  DocumentReference,
-  DocumentSnapshot,
-  getDoc,
-  getDocFromServer,
+  DocumentData,
   getDocs,
   getDocsFromServer,
   limit,
@@ -18,7 +15,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { CalendarEvent } from '../types/calendar';
 import { Task, TaskPriority } from '../types/planner';
 import {
@@ -66,12 +63,48 @@ function isFirestorePermissionOrNotFound(err: unknown): boolean {
   );
 }
 
-async function getDocServerFirst(ref: DocumentReference): Promise<DocumentSnapshot> {
+/**
+ * Queries the user's reminders collection (which always satisfies `allow list`)
+ * to safely check whether a specific reminder document still exists on the server
+ * without triggering a `resource == null` denial on single-document `allow get`.
+ */
+async function fetchServerRemindersMap(
+  uid: string
+): Promise<Map<string, DocumentData> | null> {
+  const q = query(
+    collection(db, 'reminders'),
+    where('ownerId', '==', uid),
+    limit(500)
+  );
   try {
-    return await getDocFromServer(ref);
+    const snap = await getDocsFromServer(q);
+    const map = new Map<string, DocumentData>();
+    for (const d of snap.docs) {
+      map.set(d.id, d.data());
+    }
+    return map;
   } catch {
-    return await getDoc(ref);
+    try {
+      const snap = await getDocs(q);
+      const map = new Map<string, DocumentData>();
+      for (const d of snap.docs) {
+        map.set(d.id, d.data());
+      }
+      return map;
+    } catch {
+      return null;
+    }
   }
+}
+
+async function findServerReminderDoc(
+  uid: string,
+  reminderId: string
+): Promise<{ found: boolean; data?: DocumentData } | null> {
+  const map = await fetchServerRemindersMap(uid);
+  if (!map) return null;
+  const data = map.get(reminderId);
+  return data ? { found: true, data } : { found: false };
 }
 
 export function subscribeToReminders(
@@ -305,6 +338,22 @@ export async function markReminderSentLocally(reminderId: string): Promise<void>
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestorePermissionOrNotFound(error)) {
+      const uid = auth.currentUser?.uid;
+      if (uid) {
+        const lookup = await findServerReminderDoc(uid, reminderId);
+        // Document was already deleted concurrently (e.g., calendar/task sync cleanup)
+        // or already marked sent/dismissed on another tab/device.
+        if (
+          lookup &&
+          (!lookup.found ||
+            lookup.data?.status === 'sent' ||
+            lookup.data?.status === 'dismissed')
+        ) {
+          return;
+        }
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -320,6 +369,15 @@ export async function dismissReminder(reminderId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isFirestorePermissionOrNotFound(error)) {
+      const uid = auth.currentUser?.uid;
+      if (uid) {
+        const lookup = await findServerReminderDoc(uid, reminderId);
+        if (lookup && (!lookup.found || lookup.data?.status === 'dismissed')) {
+          return;
+        }
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -344,14 +402,27 @@ export async function snoozeReminderOneHour(
 
   try {
     if (options.reminderId) {
-      await updateDoc(doc(db, 'reminders', options.reminderId), {
-        status: 'pending',
-        sentAt: null,
-        dispatchLockId: null,
-        remindAt: Timestamp.fromDate(snoozedAt),
-        updatedAt: serverTimestamp(),
-      });
-      return snoozedAt;
+      try {
+        await updateDoc(doc(db, 'reminders', options.reminderId), {
+          status: 'pending',
+          sentAt: null,
+          dispatchLockId: null,
+          remindAt: Timestamp.fromDate(snoozedAt),
+          updatedAt: serverTimestamp(),
+        });
+        return snoozedAt;
+      } catch (updateErr) {
+        if (isFirestorePermissionOrNotFound(updateErr)) {
+          const lookup = await findServerReminderDoc(uid, options.reminderId);
+          if (lookup && !lookup.found) {
+            // Original reminder doc was already cleaned up; fall through to create a fresh snooze doc.
+          } else {
+            throw updateErr;
+          }
+        } else {
+          throw updateErr;
+        }
+      }
     }
 
     const newId = makeSafeDocId(
@@ -406,7 +477,7 @@ export async function syncCalendarEventReminders(
 
   try {
     const serverSnap = await getDocsFromServer(
-      query(collection(db, 'reminders'), where('ownerId', '==', uid))
+      query(collection(db, 'reminders'), where('ownerId', '==', uid), limit(500))
     );
     for (const docSnap of serverSnap.docs) {
       const d = docSnap.data();
@@ -435,7 +506,7 @@ export async function syncCalendarEventReminders(
     // Offline fallback: use existingReminders passed from snapshot
     try {
       const cacheSnap = await getDocs(
-        query(collection(db, 'reminders'), where('ownerId', '==', uid))
+        query(collection(db, 'reminders'), where('ownerId', '==', uid), limit(500))
       );
       for (const docSnap of cacheSnap.docs) {
         const d = docSnap.data();
@@ -509,14 +580,23 @@ export async function syncCalendarEventReminders(
       if (!remindDate) continue;
 
       const remindMs = remindDate.getTime();
-      // Only maintain reminders for upcoming events within the next 30 days
-      if (remindMs < nowMs - 60_000 || remindMs > horizonMs) continue;
-
       const reminderId = makeSafeDocId(`${uid}_cal_${ev.id}`);
-      activeDesiredIds.add(reminderId);
-
-      const cleanTitle = (ev.title || 'Calendar event').trim().slice(0, 500);
       const existing = existingById.get(reminderId);
+      const recentDueCutoffMs = nowMs - 24 * 60 * 60 * 1000;
+
+      // Only maintain reminders for upcoming events within the next 30 days.
+      // Preserve already-created reminders within the 24h foreground delivery window
+      // so sync cleanup does not delete a due reminder while markReminderSentLocally runs.
+      if (remindMs > horizonMs) continue;
+      if (remindMs < nowMs - 60_000) {
+        if (existing && remindMs >= recentDueCutoffMs) {
+          activeDesiredIds.add(reminderId);
+        }
+        continue;
+      }
+
+      activeDesiredIds.add(reminderId);
+      const cleanTitle = (ev.title || 'Calendar event').trim().slice(0, 500);
 
       const createData: Record<string, unknown> = {
         id: reminderId,
@@ -609,12 +689,13 @@ export async function syncCalendarEventReminders(
         if (!isFirestorePermissionOrNotFound(batchErr)) {
           throw batchErr;
         }
+        const serverMap = await fetchServerRemindersMap(uid);
         for (const op of chunk) {
           const ref = doc(db, 'reminders', op.id);
-          const snap = await getDocServerFirst(ref);
+          const existsOnServer = serverMap ? serverMap.has(op.id) : existingById.has(op.id);
           if (op.type === 'delete') {
-            if (snap.exists()) await deleteDoc(ref);
-          } else if (snap.exists()) {
+            if (existsOnServer) await deleteDoc(ref);
+          } else if (existsOnServer) {
             await updateDoc(ref, op.updateData);
           } else {
             await setDoc(ref, op.createData);
@@ -683,9 +764,10 @@ export async function syncReminderForCoachingSession(
       session.reminderPreset === 'evening_before' ? '1d_before' : '1h_before';
 
     const ref = doc(db, 'reminders', reminderId);
-    const serverSnap = await getDocServerFirst(ref);
+    const lookup = await findServerReminderDoc(uid, reminderId);
+    const existsOnServer = lookup ? lookup.found : Boolean(existing);
 
-    if (!serverSnap.exists()) {
+    if (!existsOnServer) {
       await setDoc(ref, {
         id: reminderId,
         ownerId: uid,
@@ -706,8 +788,9 @@ export async function syncReminderForCoachingSession(
         updatedAt: serverTimestamp(),
       });
     } else {
-      const existingData = serverSnap.data();
-      const existingRemindDate = toDateOrNull(existingData?.remindAt);
+      const existingData = lookup?.data;
+      const existingRemindDate =
+        toDateOrNull(existingData?.remindAt) ?? existing?.remindAt ?? null;
       const timeChanged =
         !existingRemindDate ||
         Math.abs(existingRemindDate.getTime() - effectiveDate.getTime()) > 30_000;
@@ -1003,14 +1086,20 @@ export async function syncChurchServingReminders(
     for (const slot of slots) {
       const { effectiveDate } = applyQuietHours(slot.rawDate, prefs, 'none');
       const ms = effectiveDate.getTime();
-      if (ms < nowMs - 60_000 || ms > horizonMs) continue;
-
       const reminderId = makeSafeDocId(
         `${uid}_serving_${item.roleId}_${item.date}_${slot.ruleId}`
       );
+      const existing = existingMap.get(reminderId);
+      if (ms > horizonMs) continue;
+      if (ms < nowMs - 60_000) {
+        if (existing && ms >= nowMs - 24 * 60 * 60 * 1000) {
+          desiredIds.add(reminderId);
+        }
+        continue;
+      }
+
       desiredIds.add(reminderId);
       const cleanTitle = slot.title.trim().slice(0, 500);
-      const existing = existingMap.get(reminderId);
 
       if (!existing) {
         batch.set(doc(db, 'reminders', reminderId), {

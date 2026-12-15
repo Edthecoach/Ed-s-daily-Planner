@@ -114,6 +114,7 @@ import {
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
 import { CalendarEventRow } from './CalendarEventRow';
+import { PomodoroTimerWidget } from './PomodoroTimerWidget';
 
 interface TodayInboxViewProps {
   tasks: Task[];
@@ -667,6 +668,18 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   // Total tasks left for today (Today + Overdue)
   const tasksLeftTodayCount = overdueTasks.length + dueTodayTasks.length;
 
+  // Prioritized task list for Pomodoro focus picker (Today -> Overdue -> Inbox)
+  const focusCandidateTasks: Task[] = [];
+  const seenFocusTaskIds = new Set<string>();
+  for (const list of [dueTodayTasks, overdueTasks, inboxTasks]) {
+    for (const t of list) {
+      if (!seenFocusTaskIds.has(t.id)) {
+        seenFocusTaskIds.add(t.id);
+        focusCandidateTasks.push(t);
+      }
+    }
+  }
+
   // Build Area Groups for Today
   const todayAreaGroups: {
     key: string;
@@ -844,6 +857,14 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Integrated Pomodoro Focus Timer */}
+      <PomodoroTimerWidget
+        todayStr={todayStr}
+        focusCandidateTasks={focusCandidateTasks}
+        onToggleTaskStatus={onToggleStatus}
+        onSelectTask={onSelectTask}
+      />
 
       {/* Weekly Review Ready Card (shown on review day until completed) */}
       {showWeeklyReviewReadyCard && (
