@@ -32,6 +32,9 @@ interface TaskRowItemProps {
   showQuickTriage?: boolean;
   accentColor?: string;
   canStarMore?: boolean;
+  selectionMode?: boolean;
+  isSelected?: boolean;
+  onToggleSelect?: (taskId: string, shiftKey?: boolean) => void;
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
   onQuickAssign?: (taskId: string, areaId: string | null, dueDate: string | null) => void;
@@ -51,6 +54,9 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
   showQuickTriage = false,
   accentColor,
   canStarMore = true,
+  selectionMode = false,
+  isSelected = false,
+  onToggleSelect,
   onToggleStatus,
   onSelectTask,
   onQuickAssign,
@@ -92,13 +98,13 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
 
   // Mobile Touch Swipe Handlers: Swipe Right to Complete, Swipe Left to Reschedule
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (selectionMode || e.touches.length !== 1) return;
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (touchStartX.current === null || touchStartY.current === null) return;
+    if (selectionMode || touchStartX.current === null || touchStartY.current === null) return;
     const dx = e.touches[0].clientX - touchStartX.current;
     const dy = e.touches[0].clientY - touchStartY.current;
     // Ignore vertical scrolling gestures or tiny thumb drift
@@ -154,43 +160,85 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
             ? { transform: `translateX(${swipeOffset}px)` }
             : undefined
         }
-        className="relative touch-pan-y bg-white dark:bg-slate-900 transition-colors group-hover:bg-slate-50/70 dark:group-hover:bg-slate-800/40"
+        className={`relative touch-pan-y transition-colors ${
+          selectionMode && isSelected
+            ? 'bg-sky-50/80 dark:bg-sky-950/35'
+            : 'bg-white dark:bg-slate-900 group-hover:bg-slate-50/70 dark:group-hover:bg-slate-800/40'
+        }`}
       >
         <div className="flex items-center gap-2 px-3 sm:px-4 py-3 sm:py-2.5 min-h-[68px] sm:min-h-[60px]">
-          {/* Checkbox (48x48px mobile touch target) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleStatus(task);
-            }}
-            aria-label={
-              isDone
-                ? `Mark "${task.title}" as open`
-                : `Mark "${task.title}" as done`
-            }
-            className="min-h-[48px] min-w-[48px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 sm:-ml-1 flex items-center justify-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-500"
-          >
-            <span
-              className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center border-2 sm:border transition-all duration-150 ${
-                isDone
-                  ? 'bg-slate-900 border-slate-900 text-white dark:bg-sky-500 dark:border-sky-500 dark:text-slate-950'
-                  : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 group-hover:border-slate-400'
-              }`}
-              style={
-                !isDone && effectiveColor
-                  ? { borderColor: effectiveColor }
-                  : undefined
+          {/* Checkbox (switches to multi-select checkbox in selectionMode) */}
+          {selectionMode && onToggleSelect ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={isSelected}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelect(task.id, e.shiftKey);
+              }}
+              aria-label={
+                isSelected
+                  ? `Deselect "${task.title}"`
+                  : `Select "${task.title}"`
               }
+              className="min-h-[48px] min-w-[48px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 sm:-ml-1 flex items-center justify-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-500"
             >
-              {isDone && <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />}
-            </span>
-          </button>
+              <span
+                className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center border-2 transition-all duration-150 ${
+                  isSelected
+                    ? 'bg-sky-600 border-sky-600 text-white dark:bg-sky-500 dark:border-sky-500 dark:text-slate-950'
+                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+                }`}
+              >
+                {isSelected && (
+                  <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
+                )}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleStatus(task);
+              }}
+              aria-label={
+                isDone
+                  ? `Mark "${task.title}" as open`
+                  : `Mark "${task.title}" as done`
+              }
+              className="min-h-[48px] min-w-[48px] sm:min-h-[44px] sm:min-w-[44px] -ml-1.5 sm:-ml-1 flex items-center justify-center shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-sky-500"
+            >
+              <span
+                className={`w-6 h-6 sm:w-5 sm:h-5 rounded-md flex items-center justify-center border-2 sm:border transition-all duration-150 ${
+                  isDone
+                    ? 'bg-slate-900 border-slate-900 text-white dark:bg-sky-500 dark:border-sky-500 dark:text-slate-950'
+                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 group-hover:border-slate-400'
+                }`}
+                style={
+                  !isDone && effectiveColor
+                    ? { borderColor: effectiveColor }
+                    : undefined
+                }
+              >
+                {isDone && (
+                  <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 stroke-[2.5]" />
+                )}
+              </span>
+            </button>
+          )}
 
           {/* Main Clickable Row Body */}
           <button
             type="button"
-            onClick={() => onSelectTask(task)}
+            onClick={(e) => {
+              if (selectionMode && onToggleSelect) {
+                onToggleSelect(task.id, e.shiftKey);
+              } else {
+                onSelectTask(task);
+              }
+            }}
             className="flex-1 min-w-0 text-left py-1 focus-visible:outline-2 focus-visible:outline-sky-500 rounded-lg"
           >
             {/* Small parent task label when a subtask appears on its own row */}
@@ -346,74 +394,76 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
             </div>
           </button>
 
-          {/* Desktop Hover & Quick Action Buttons */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            {/* Star for Top 3 Today */}
-            {onToggleStar && !isDone && (
+          {/* Desktop Hover & Quick Action Buttons (hidden during multi-select mode) */}
+          {!selectionMode && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              {/* Star for Top 3 Today */}
+              {onToggleStar && !isDone && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleStar(task);
+                  }}
+                  disabled={!isStarredToday && !canStarMore}
+                  title={
+                    isStarredToday
+                      ? 'Remove from Top 3 for today'
+                      : canStarMore
+                      ? 'Star for Top 3 today'
+                      : 'Maximum 3 tasks starred for today'
+                  }
+                  aria-label={
+                    isStarredToday
+                      ? 'Remove from Top 3 for today'
+                      : 'Star for Top 3 today'
+                  }
+                  className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
+                    isStarredToday
+                      ? 'text-amber-500 opacity-100'
+                      : 'text-slate-400 hover:text-amber-500 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-25'
+                  }`}
+                >
+                  <Star
+                    className={`w-5 h-5 sm:w-4 sm:h-4 ${isStarredToday ? 'fill-current' : ''}`}
+                  />
+                </button>
+              )}
+
+              {/* Quick Reschedule Trigger */}
+              {onQuickAssign && !isDone && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRescheduleOpen((prev) => !prev);
+                  }}
+                  title="Reschedule task"
+                  aria-label="Reschedule task"
+                  className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
+                    rescheduleOpen
+                      ? 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 opacity-100'
+                      : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
+                  }`}
+                >
+                  <CalendarClock className="w-5 h-5 sm:w-4 sm:h-4" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleStar(task);
-                }}
-                disabled={!isStarredToday && !canStarMore}
-                title={
-                  isStarredToday
-                    ? 'Remove from Top 3 for today'
-                    : canStarMore
-                    ? 'Star for Top 3 today'
-                    : 'Maximum 3 tasks starred for today'
-                }
-                aria-label={
-                  isStarredToday
-                    ? 'Remove from Top 3 for today'
-                    : 'Star for Top 3 today'
-                }
-                className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
-                  isStarredToday
-                    ? 'text-amber-500 opacity-100'
-                    : 'text-slate-400 hover:text-amber-500 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-25'
-                }`}
+                onClick={() => onSelectTask(task)}
+                aria-label={`Open details for ${task.title}`}
+                className="min-h-[44px] min-w-[38px] sm:min-w-[36px] -mr-1 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
-                <Star
-                  className={`w-5 h-5 sm:w-4 sm:h-4 ${isStarredToday ? 'fill-current' : ''}`}
-                />
+                <ChevronRight className="w-5 h-5 sm:w-4 sm:h-4" />
               </button>
-            )}
-
-            {/* Quick Reschedule Trigger */}
-            {onQuickAssign && !isDone && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRescheduleOpen((prev) => !prev);
-                }}
-                title="Reschedule task"
-                aria-label="Reschedule task"
-                className={`min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl flex items-center justify-center transition-opacity ${
-                  rescheduleOpen
-                    ? 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 opacity-100'
-                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
-                }`}
-              >
-                <CalendarClock className="w-5 h-5 sm:w-4 sm:h-4" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => onSelectTask(task)}
-              aria-label={`Open details for ${task.title}`}
-              className="min-h-[44px] min-w-[38px] sm:min-w-[36px] -mr-1 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-            >
-              <ChevronRight className="w-5 h-5 sm:w-4 sm:h-4" />
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Reschedule Options Bar (opened via swipe left on mobile or hover button on desktop) */}
-        {rescheduleOpen && onQuickAssign && !isDone && (
+        {!selectionMode && rescheduleOpen && onQuickAssign && !isDone && (
           <div className="px-4 pb-3.5 pt-2 bg-slate-50/90 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
               <span className="text-xs sm:text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
@@ -478,7 +528,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
         )}
 
         {/* One-Tap Quick Triage Bar for Inbox tasks */}
-        {showQuickTriage && onQuickAssign && !isDone && (
+        {!selectionMode && showQuickTriage && onQuickAssign && !isDone && (
           <div className="px-4 pb-3.5 pt-1 flex flex-wrap items-center gap-2 sm:gap-1.5">
             <span className="text-xs sm:text-[11px] text-slate-400 dark:text-slate-500 mr-1">
               Due:

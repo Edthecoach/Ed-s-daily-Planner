@@ -1901,6 +1901,94 @@ export async function rescheduleTasksToDate(
   }
 }
 
+export interface BatchTaskUpdatePatch {
+  dueDate?: string | null;
+  areaId?: string | null;
+  priority?: TaskPriority;
+  moveToSomeday?: boolean;
+}
+
+export interface TaskUndoSnapshot {
+  id: string;
+  areaId: string | null;
+  dueDate: string | null;
+  status: Task['status'];
+  priority: TaskPriority;
+  starredDate: string | null;
+}
+
+export async function batchUpdateTasks(
+  taskIds: string[],
+  patch: BatchTaskUpdatePatch
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(taskIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+
+  const updatePayload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (patch.moveToSomeday) {
+    updatePayload.status = 'someday';
+    updatePayload.dueDate = null;
+    updatePayload.starredDate = null;
+    updatePayload.completedAt = null;
+  } else {
+    if (patch.dueDate !== undefined) {
+      updatePayload.dueDate = sanitizeDate(patch.dueDate);
+    }
+    if (patch.areaId !== undefined) {
+      updatePayload.areaId = patch.areaId ?? null;
+    }
+    if (patch.priority !== undefined) {
+      updatePayload.priority = patch.priority;
+    }
+  }
+
+  // Only updatedAt means no real change was requested
+  if (Object.keys(updatePayload).length <= 1) return;
+
+  const path = 'tasks';
+  try {
+    const CHUNK = 400;
+    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const id of uniqueIds.slice(i, i + CHUNK)) {
+        batch.update(doc(db, 'tasks', id), updatePayload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function restoreTasksBatch(
+  snapshots: TaskUndoSnapshot[]
+): Promise<void> {
+  if (snapshots.length === 0) return;
+  const path = 'tasks';
+  try {
+    const CHUNK = 400;
+    for (let i = 0; i < snapshots.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const snap of snapshots.slice(i, i + CHUNK)) {
+        batch.update(doc(db, 'tasks', snap.id), {
+          areaId: snap.areaId ?? null,
+          dueDate: sanitizeDate(snap.dueDate),
+          status: snap.status,
+          priority: snap.priority,
+          starredDate: sanitizeDate(snap.starredDate),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function toggleTaskStarForToday(
   task: Task,
   todayStr: string,

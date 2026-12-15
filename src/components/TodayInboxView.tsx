@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Inbox,
   CalendarCheck,
@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Plus,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Star,
@@ -111,10 +112,12 @@ import {
   getWeekBounds,
   getWeekdayFromYMD,
 } from '../utils/weeklyReviewStats';
+import { BatchTaskUpdatePatch } from '../services/plannerRepository';
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
 import { CalendarEventRow } from './CalendarEventRow';
 import { PomodoroTimerWidget } from './PomodoroTimerWidget';
+import { BatchActionToolbar } from './BatchActionToolbar';
 
 interface TodayInboxViewProps {
   tasks: Task[];
@@ -178,6 +181,10 @@ interface TodayInboxViewProps {
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
   onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
+  onBatchUpdateTasks?: (
+    taskIds: string[],
+    patch: BatchTaskUpdatePatch
+  ) => Promise<void>;
   onToggleStar: (task: Task) => void;
   onNavigateArea: (areaId: string) => void;
 }
@@ -275,6 +282,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   onToggleStatus,
   onSelectTask,
   onQuickAssign,
+  onBatchUpdateTasks,
   onToggleStar,
   onNavigateArea,
 }) => {
@@ -282,6 +290,12 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [groupingMode, setGroupingMode] = useState<TodayGroupingMode>('area');
   const [overdueCollapsed, setOverdueCollapsed] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isApplyingBatch, setIsApplyingBatch] = useState(false);
+  const lastSelectedTaskIdRef = useRef<string | null>(null);
   const [skippingWorkoutOpen, setSkippingWorkoutOpen] = useState(false);
   const [skipWorkoutReason, setSkipWorkoutReason] = useState('');
   const [skippedPlanOnlyDate, setSkippedPlanOnlyDate] = useState<string | null>(
@@ -779,6 +793,143 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     }
   };
 
+  const selectableTaskIds = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    const pushList = (list: Task[]) => {
+      for (const t of list) {
+        if (!seen.has(t.id)) {
+          seen.add(t.id);
+          ordered.push(t.id);
+        }
+      }
+    };
+
+    pushList(topThreeTasks);
+    if (!overdueCollapsed) {
+      pushList(overdueTasks);
+    }
+    if (groupingMode === 'timeline') {
+      pushList(
+        timedTimelineEntries
+          .filter((e): e is { kind: 'task'; sortMinutes: number; task: Task } => e.kind === 'task')
+          .map((e) => e.task)
+      );
+      pushList(untimedTodayTasks);
+    } else if (groupingMode === 'area') {
+      for (const group of todayAreaGroups) {
+        pushList(group.items);
+      }
+    } else {
+      for (const group of todayTimeGroups) {
+        pushList(group.items);
+      }
+    }
+    pushList(laterThisWeekTasks);
+    pushList(inboxTasks);
+    return ordered;
+  }, [
+    topThreeTasks,
+    overdueCollapsed,
+    overdueTasks,
+    groupingMode,
+    timedTimelineEntries,
+    untimedTodayTasks,
+    todayAreaGroups,
+    todayTimeGroups,
+    laterThisWeekTasks,
+    inboxTasks,
+  ]);
+
+  const selectableIdsKey = selectableTaskIds.join('|');
+  useEffect(() => {
+    const visibleSet = new Set(selectableTaskIds);
+    setSelectedTaskIds((prev) => {
+      let changed = false;
+      for (const id of prev) {
+        if (!visibleSet.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleSet.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [selectableIdsKey]);
+
+  const handleExitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedTaskIds(new Set());
+    lastSelectedTaskIdRef.current = null;
+  };
+
+  const handleToggleSelect = (taskId: string, shiftKey?: boolean) => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastSelectedTaskIdRef.current) {
+        const startIdx = selectableTaskIds.indexOf(
+          lastSelectedTaskIdRef.current
+        );
+        const endIdx = selectableTaskIds.indexOf(taskId);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [from, to] =
+            startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          const shouldSelect = !prev.has(taskId);
+          for (let i = from; i <= to; i += 1) {
+            if (shouldSelect) {
+              next.add(selectableTaskIds[i]);
+            } else {
+              next.delete(selectableTaskIds[i]);
+            }
+          }
+          lastSelectedTaskIdRef.current = taskId;
+          return next;
+        }
+      }
+      if (next.has(taskId)) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      lastSelectedTaskIdRef.current = taskId;
+      return next;
+    });
+  };
+
+  const handleToggleGroupSelection = (groupTasks: Task[]) => {
+    const ids = groupTasks.map((t) => t.id);
+    if (ids.length === 0) return;
+    setSelectedTaskIds((prev) => {
+      const allSelectedInGroup = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (allSelectedInGroup) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleApplyBatchUpdate = async (patch: BatchTaskUpdatePatch) => {
+    if (!onBatchUpdateTasks || selectedTaskIds.size === 0 || isApplyingBatch) {
+      return;
+    }
+    setIsApplyingBatch(true);
+    try {
+      await onBatchUpdateTasks(Array.from(selectedTaskIds), patch);
+      handleExitSelectionMode();
+    } finally {
+      setIsApplyingBatch(false);
+    }
+  };
+
   const isEverythingTodayAndWeekDone =
     overdueTasks.length === 0 &&
     dueTodayTasks.length === 0 &&
@@ -792,7 +943,11 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
     : null;
 
   return (
-    <div className="space-y-8 pb-24 lg:pb-12">
+    <div
+      className={`space-y-8 ${
+        selectionMode ? 'pb-44 lg:pb-28' : 'pb-24 lg:pb-12'
+      }`}
+    >
       {/* Greeting, Today's Date, and Tasks Left Today */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -816,45 +971,69 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </p>
         </div>
 
-        {/* Grouping Mode Toggle: By Area vs By Time of Day vs Combined Timeline */}
-        <div
-          role="group"
-          aria-label="Group today tasks by"
-          className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800"
-        >
-          <button
-            type="button"
-            onClick={() => setGroupingMode('area')}
-            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
-              groupingMode === 'area'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
+        {/* Grouping Mode Toggle + Multi-Select Trigger */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+          <div
+            role="group"
+            aria-label="Group today tasks by"
+            className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800"
           >
-            By Area
-          </button>
-          <button
-            type="button"
-            onClick={() => setGroupingMode('timeOfDay')}
-            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
-              groupingMode === 'timeOfDay'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            Time of Day
-          </button>
-          <button
-            type="button"
-            onClick={() => setGroupingMode('timeline')}
-            className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
-              groupingMode === 'timeline'
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-            }`}
-          >
-            Timeline
-          </button>
+            <button
+              type="button"
+              onClick={() => setGroupingMode('area')}
+              className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
+                groupingMode === 'area'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              By Area
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupingMode('timeOfDay')}
+              className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
+                groupingMode === 'timeOfDay'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Time of Day
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupingMode('timeline')}
+              className={`min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-sm sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 text-center ${
+                groupingMode === 'timeline'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Timeline
+            </button>
+          </div>
+
+          {onBatchUpdateTasks && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectionMode) {
+                  handleExitSelectionMode();
+                } else {
+                  setSelectionMode(true);
+                }
+              }}
+              disabled={!selectionMode && selectableTaskIds.length === 0}
+              className={`min-h-[44px] sm:min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 ${
+                selectionMode
+                  ? 'bg-sky-600 text-white hover:bg-sky-700'
+                  : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CheckSquare className="w-4 h-4 shrink-0" />
+              <span>{selectionMode ? 'Done selecting' : 'Select'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -2075,6 +2254,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 todayStr={todayStr}
                 showAreaLabel={true}
                 canStarMore={canStarMore}
+                selectionMode={selectionMode}
+                isSelected={selectedTaskIds.has(task.id)}
+                onToggleSelect={handleToggleSelect}
                 onToggleStatus={onToggleStatus}
                 onSelectTask={onSelectTask}
                 onQuickAssign={onQuickAssign}
@@ -2126,13 +2308,26 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setOverdueCollapsed((prev) => !prev)}
-                className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-              >
-                {overdueCollapsed ? 'Expand' : 'Collapse'}
-              </button>
+              <div className="flex items-center gap-3">
+                {selectionMode && !overdueCollapsed && overdueTasks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleGroupSelection(overdueTasks)}
+                    className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    {overdueTasks.every((t) => selectedTaskIds.has(t.id))
+                      ? 'Deselect all'
+                      : 'Select all'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOverdueCollapsed((prev) => !prev)}
+                  className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                >
+                  {overdueCollapsed ? 'Expand' : 'Collapse'}
+                </button>
+              </div>
             </div>
 
             {!overdueCollapsed && (
@@ -2157,6 +2352,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                         todayStr={todayStr}
                         showAreaLabel={true}
                         canStarMore={canStarMore}
+                        selectionMode={selectionMode}
+                        isSelected={selectedTaskIds.has(task.id)}
+                        onToggleSelect={handleToggleSelect}
                         onToggleStatus={onToggleStatus}
                         onSelectTask={onSelectTask}
                         onQuickAssign={onQuickAssign}
@@ -2188,9 +2386,21 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                   )
                 </span>
               </div>
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
-                Swipe right to complete · left to reschedule
-              </span>
+              {selectionMode && dueTodayTasks.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => handleToggleGroupSelection(dueTodayTasks)}
+                  className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                >
+                  {dueTodayTasks.every((t) => selectedTaskIds.has(t.id))
+                    ? 'Deselect all'
+                    : 'Select all'}
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
+                  Swipe right to complete · left to reschedule
+                </span>
+              )}
             </div>
 
             {groupingMode === 'timeline' ? (
@@ -2278,6 +2488,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                               todayStr={todayStr}
                               showAreaLabel={true}
                               canStarMore={canStarMore}
+                              selectionMode={selectionMode}
+                              isSelected={selectedTaskIds.has(entry.task.id)}
+                              onToggleSelect={handleToggleSelect}
                               onToggleStatus={onToggleStatus}
                               onSelectTask={onSelectTask}
                               onQuickAssign={onQuickAssign}
@@ -2313,6 +2526,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                             todayStr={todayStr}
                             showAreaLabel={true}
                             canStarMore={canStarMore}
+                            selectionMode={selectionMode}
+                            isSelected={selectedTaskIds.has(task.id)}
+                            onToggleSelect={handleToggleSelect}
                             onToggleStatus={onToggleStatus}
                             onSelectTask={onSelectTask}
                             onQuickAssign={onQuickAssign}
@@ -2383,6 +2599,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           showAreaLabel={true}
                           accentColor={group.area?.color}
                           canStarMore={canStarMore}
+                          selectionMode={selectionMode}
+                          isSelected={selectedTaskIds.has(task.id)}
+                          onToggleSelect={handleToggleSelect}
                           onToggleStatus={onToggleStatus}
                           onSelectTask={onSelectTask}
                           onQuickAssign={onQuickAssign}
@@ -2421,6 +2640,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           todayStr={todayStr}
                           showAreaLabel={true}
                           canStarMore={canStarMore}
+                          selectionMode={selectionMode}
+                          isSelected={selectedTaskIds.has(task.id)}
+                          onToggleSelect={handleToggleSelect}
                           onToggleStatus={onToggleStatus}
                           onSelectTask={onSelectTask}
                           onQuickAssign={onQuickAssign}
@@ -2449,6 +2671,17 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                   ({laterThisWeekTasks.length})
                 </span>
               </div>
+              {selectionMode && laterThisWeekTasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleGroupSelection(laterThisWeekTasks)}
+                  className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                >
+                  {laterThisWeekTasks.every((t) => selectedTaskIds.has(t.id))
+                    ? 'Deselect all'
+                    : 'Select all'}
+                </button>
+              )}
             </div>
 
             {laterThisWeekTasks.length === 0 ? (
@@ -2471,6 +2704,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                     todayStr={todayStr}
                     showAreaLabel={true}
                     canStarMore={canStarMore}
+                    selectionMode={selectionMode}
+                    isSelected={selectedTaskIds.has(task.id)}
+                    onToggleSelect={handleToggleSelect}
                     onToggleStatus={onToggleStatus}
                     onSelectTask={onSelectTask}
                     onQuickAssign={onQuickAssign}
@@ -2498,6 +2734,17 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                   ({inboxTasks.length})
                 </span>
               </div>
+              {selectionMode && inboxTasks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleGroupSelection(inboxTasks)}
+                  className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                >
+                  {inboxTasks.every((t) => selectedTaskIds.has(t.id))
+                    ? 'Deselect all'
+                    : 'Select all'}
+                </button>
+              )}
             </div>
 
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
@@ -2548,6 +2795,9 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                       todayStr={todayStr}
                       showQuickTriage={true}
                       canStarMore={canStarMore}
+                      selectionMode={selectionMode}
+                      isSelected={selectedTaskIds.has(task.id)}
+                      onToggleSelect={handleToggleSelect}
                       onToggleStatus={onToggleStatus}
                       onSelectTask={onSelectTask}
                       onQuickAssign={onQuickAssign}
@@ -2560,6 +2810,23 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </section>
         </div>
       </div>
+
+      {selectionMode && onBatchUpdateTasks && (
+        <BatchActionToolbar
+          selectedCount={selectedTaskIds.size}
+          totalSelectableCount={selectableTaskIds.length}
+          areas={areas}
+          todayStr={todayStr}
+          isApplying={isApplyingBatch}
+          onSelectAll={() => setSelectedTaskIds(new Set(selectableTaskIds))}
+          onClearSelection={() => {
+            setSelectedTaskIds(new Set());
+            lastSelectedTaskIdRef.current = null;
+          }}
+          onExitSelectionMode={handleExitSelectionMode}
+          onApplyBatchUpdate={handleApplyBatchUpdate}
+        />
+      )}
     </div>
   );
 };

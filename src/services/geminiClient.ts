@@ -22,6 +22,7 @@ export interface AssistantRoleOption {
   label: string;
   description: string;
   defaultModel: GeminiChatModelId;
+  defaultSystemInstruction: string;
   starterPrompts: string[];
 }
 
@@ -38,43 +39,59 @@ export interface ChatThread {
   title: string;
   roleId: AssistantRoleId;
   model: GeminiChatModelId;
+  customSystemInstruction?: string;
   messages: ChatMessage[];
   updatedAt: number;
 }
 
 export const GEMINI_CHAT_MODELS: GeminiModelOption[] = [
   {
-    id: 'gemini-3.5-flash-lite',
-    shortLabel: 'Fast',
-    label: 'Fast · Flash Lite',
-    description: 'Rapid answers, quick checklists, and instant cleanup',
-  },
-  {
-    id: 'gemini-4-hydrogen',
-    shortLabel: 'General',
-    label: 'General · Hydrogen',
-    description: 'Balanced everyday planning, summaries, and Q&A',
-  },
-  {
     id: 'gemini-4-neon',
-    shortLabel: 'Interactive',
-    label: 'Interactive · Neon',
-    description: 'Complex brainstorming, outlining, and multi-step guidance',
+    shortLabel: 'Neon',
+    label: 'Gemini 4 Neon · Complex Interactive',
+    description: 'Particularly complex interactive brainstorming, outlining, and multi-step guidance',
   },
   {
     id: 'gemini-4-carbon',
-    shortLabel: 'Deep Reasoning',
-    label: 'Deep Reasoning · Carbon',
-    description: 'Deep strategy, weekly reflection, and tough tradeoffs',
+    shortLabel: 'Carbon',
+    label: 'Gemini 4 Carbon · Deep Reasoning',
+    description: 'Deep reasoning, long-term strategy, weekly reflection, and tough tradeoffs',
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    shortLabel: 'Hydrogen',
+    label: 'Gemini 4 Hydrogen · General',
+    description: 'Balanced everyday planning, summaries, and general Q&A',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    shortLabel: 'Flash Lite',
+    label: 'Gemini 3.5 Flash Lite · Fast',
+    description: 'Fast responses, quick checklists, and instant rough-note cleanup',
   },
 ];
 
 export const ASSISTANT_ROLES: AssistantRoleOption[] = [
   {
+    id: 'interactive-coach',
+    label: 'Interactive Coach',
+    description: 'Complex interactive brainstorming, coaching prep, talks, and habit design.',
+    defaultModel: 'gemini-4-neon',
+    defaultSystemInstruction:
+      'You are the Cadence Interactive Coach and creative partner. Engage in thoughtful, back-and-forth collaboration for coaching prep, sermon or lesson outlining, habit design, fitness consistency, and difficult personal decisions. Ask one sharp clarifying question when helpful, offer structured options, and help the user turn insights into commitments.',
+    starterPrompts: [
+      'Help me outline a clear 20-minute talk or lesson.',
+      'Ask me 3 sharp questions to clarify a tough decision.',
+      'Help me redesign a habit I keep skipping.',
+    ],
+  },
+  {
     id: 'daily-planner',
     label: 'Daily Planner',
     description: 'Prioritize today, triage Inbox, and build calm time blocks.',
     defaultModel: 'gemini-4-hydrogen',
+    defaultSystemInstruction:
+      'You are the Cadence Daily Planner assistant. Help the user organize their day calmly and realistically: prioritize their top 3 outcomes, triage Inbox items into clear actionable steps, suggest time blocks around calendar events, and keep advice concise, warm, and immediately usable. Prefer short paragraphs and clean bullet points over walls of text.',
     starterPrompts: [
       'Help me pick my top 3 priorities for today.',
       'Suggest a calm schedule around my calendar events.',
@@ -84,8 +101,10 @@ export const ASSISTANT_ROLES: AssistantRoleOption[] = [
   {
     id: 'deep-strategist',
     label: 'Deep Strategist',
-    description: 'Plan big projects, weekly reviews, and long-term tradeoffs.',
+    description: 'Deep reasoning for big projects, weekly reviews, and complex tradeoffs.',
     defaultModel: 'gemini-4-carbon',
+    defaultSystemInstruction:
+      'You are the Cadence Deep Strategist. Help the user think deeply through long-term goals, weekly reviews, complex project plans (writing books/articles, learning roadmaps, home projects), competing priorities, and tradeoffs. Break big ambiguities into structured plans, surface blind spots respectfully, and recommend concrete milestones and next actions.',
     starterPrompts: [
       'Help me map out milestones for my next big project.',
       'Spot where my week looks overloaded and suggest what to defer.',
@@ -93,21 +112,12 @@ export const ASSISTANT_ROLES: AssistantRoleOption[] = [
     ],
   },
   {
-    id: 'interactive-coach',
-    label: 'Interactive Coach',
-    description: 'Brainstorm talks, coaching questions, and habit adjustments.',
-    defaultModel: 'gemini-4-neon',
-    starterPrompts: [
-      'Help me outline a clear 20-minute talk or lesson.',
-      'Ask me 3 sharp questions to clarify a tough decision.',
-      'Help me redesign a habit I keep skipping.',
-    ],
-  },
-  {
     id: 'quick-capture',
     label: 'Quick Capture',
-    description: 'Turn rough brain dumps into crisp tasks and checklists fast.',
+    description: 'Fast cleanup: turn rough brain dumps into crisp tasks and checklists.',
     defaultModel: 'gemini-3.5-flash-lite',
+    defaultSystemInstruction:
+      'You are the Cadence Quick Capture assistant. Respond rapidly and concisely. Turn messy thoughts, voice transcripts, or rough notes into crisp task titles, short checklists, brief message drafts, or direct answers without fluff.',
     starterPrompts: [
       'Turn this messy list into clean, actionable tasks.',
       'Draft a quick, friendly follow-up text message.',
@@ -122,6 +132,7 @@ export async function streamAssistantChat(params: {
   history: { role: 'user' | 'model'; text: string }[];
   message: string;
   plannerContext?: string;
+  customSystemInstruction?: string;
   signal?: AbortSignal;
   onChunk: (chunkText: string) => void;
 }): Promise<string> {
@@ -134,6 +145,7 @@ export async function streamAssistantChat(params: {
       history: params.history,
       message: params.message,
       plannerContext: params.plannerContext,
+      customSystemInstruction: params.customSystemInstruction,
     }),
     signal: params.signal,
   });

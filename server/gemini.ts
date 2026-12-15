@@ -1,7 +1,6 @@
 import {
   GoogleGenAI,
   Modality,
-  type Content,
   type GenerateContentResponse,
   type LiveServerMessage,
 } from '@google/genai';
@@ -156,10 +155,14 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
 
 export function buildSystemInstruction(
   roleId: AssistantRoleId,
-  plannerContext?: string
+  plannerContext?: string,
+  customSystemInstruction?: string
 ): string {
+  const trimmedCustom = (customSystemInstruction ?? '').trim().slice(0, 2500);
   const base =
-    ROLE_SYSTEM_INSTRUCTIONS[roleId] || ROLE_SYSTEM_INSTRUCTIONS['daily-planner'];
+    trimmedCustom ||
+    ROLE_SYSTEM_INSTRUCTIONS[roleId] ||
+    ROLE_SYSTEM_INSTRUCTIONS['interactive-coach'];
   const trimmedContext = (plannerContext ?? '').trim().slice(0, 6000);
   if (!trimmedContext) {
     return base;
@@ -173,44 +176,64 @@ export async function streamGeminiChat(params: {
   history: ChatTurnInput[];
   message: string;
   plannerContext?: string;
+  customSystemInstruction?: string;
   onChunk: (text: string) => void;
 }): Promise<string> {
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY is missing.');
   }
 
-  const sdkHistory: Content[] = params.history
-    .filter((turn) => (turn.role === 'user' || turn.role === 'model') && turn.text.trim().length > 0)
-    .slice(-30)
-    .map((turn) => ({
-      role: turn.role,
-      parts: [{ text: turn.text.slice(0, 12000) }],
-    }));
+  const cleanHistory = params.history
+    .filter(
+      (turn) =>
+        (turn.role === 'user' || turn.role === 'model') &&
+        turn.text.trim().length > 0
+    )
+    .slice(-30);
+
+  const inputSteps = [
+    ...cleanHistory.map((turn) =>
+      turn.role === 'user'
+        ? {
+            type: 'user_input' as const,
+            content: [{ type: 'text' as const, text: turn.text.slice(0, 12000) }],
+          }
+        : {
+            type: 'model_output' as const,
+            content: [{ type: 'text' as const, text: turn.text.slice(0, 12000) }],
+          }
+    ),
+    {
+      type: 'user_input' as const,
+      content: [{ type: 'text' as const, text: params.message.slice(0, 12000) }],
+    },
+  ];
 
   const systemInstruction = buildSystemInstruction(
     params.roleId,
-    params.plannerContext
+    params.plannerContext,
+    params.customSystemInstruction
   );
 
-  const stream = await withRetry(async () => {
-    const chat = ai.chats.create({
+  const stream = await withRetry(() =>
+    ai.interactions.create({
       model: params.model,
-      history: sdkHistory,
-      config: {
-        systemInstruction,
-      },
-    });
-    return chat.sendMessageStream({
-      message: params.message,
-    });
-  });
+      input: inputSteps,
+      system_instruction: systemInstruction,
+      stream: true,
+      store: false,
+    })
+  );
 
   let fullText = '';
-  for await (const chunk of stream) {
-    const c = chunk as GenerateContentResponse;
-    if (c.text) {
-      fullText += c.text;
-      params.onChunk(c.text);
+  for await (const event of stream) {
+    if (
+      event.event_type === 'step.delta' &&
+      event.delta.type === 'text' &&
+      event.delta.text
+    ) {
+      fullText += event.delta.text;
+      params.onChunk(event.delta.text);
     }
   }
 

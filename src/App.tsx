@@ -32,6 +32,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BatchTaskUpdatePatch,
+  TaskUndoSnapshot,
+  batchUpdateTasks,
   createArea,
   createTask,
   deleteTaskWithSubtasks,
@@ -41,6 +44,7 @@ import {
   reorderAreas,
   reorderTasks,
   rescheduleTasksToDate,
+  restoreTasksBatch,
   setAreaArchived,
   setTaskSomedayStatus,
   signInWithGoogle,
@@ -116,7 +120,7 @@ import {
   NotificationPreferences,
   ReminderRecord,
 } from './types/reminders';
-import { getTodayDateString } from './utils/plannerUtils';
+import { formatReadableDate, getTodayDateString } from './utils/plannerUtils';
 import {
   getEventLocalStartDate,
   getEventLocalStartTimeHHMM,
@@ -134,6 +138,7 @@ import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { UndoToast, UndoToastItem } from './components/UndoToast';
 import { MobileAreasSheet } from './components/MobileAreasSheet';
+import { ChatbotDrawer } from './components/ChatbotDrawer';
 import { TrashItem } from './types/trash';
 import {
   moveProjectToTrash,
@@ -431,6 +436,7 @@ function PlannerShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [mobileAreasOpen, setMobileAreasOpen] = useState(false);
+  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [undoToast, setUndoToast] = useState<UndoToastItem | null>(null);
   const hasAutoPurgedTrashRef = useRef(false);
   const hasPromptedOnboardingRef = useRef(false);
@@ -971,7 +977,17 @@ function PlannerShell() {
         return;
       }
 
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setChatDrawerOpen((prev) => !prev);
+        return;
+      }
+
       if (e.key === 'Escape') {
+        if (chatDrawerOpen) {
+          setChatDrawerOpen(false);
+          return;
+        }
         if (searchOpen) {
           setSearchOpen(false);
           return;
@@ -1016,7 +1032,7 @@ function PlannerShell() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [uid, searchOpen, shortcutsOpen, fabMenuOpen]);
+  }, [uid, chatDrawerOpen, searchOpen, shortcutsOpen, fabMenuOpen]);
 
   // Keep user's local IANA timezone updated in Firestore (for DST-aware Cloud Function digests & quiet hours)
   useEffect(() => {
@@ -2957,6 +2973,101 @@ function PlannerShell() {
     }
   };
 
+  const handleBatchUpdateTasks = async (
+    taskIds: string[],
+    patch: BatchTaskUpdatePatch
+  ) => {
+    if (!user) return;
+    const uniqueIds = Array.from(new Set(taskIds));
+    const affectedTasks = uniqueIds
+      .map((id) => tasks.find((t) => t.id === id))
+      .filter((t): t is Task => Boolean(t));
+    if (affectedTasks.length === 0) return;
+
+    const snapshots: TaskUndoSnapshot[] = affectedTasks.map((t) => ({
+      id: t.id,
+      areaId: t.areaId,
+      dueDate: t.dueDate,
+      status: t.status,
+      priority: t.priority,
+      starredDate: t.starredDate ?? null,
+    }));
+
+    await batchUpdateTasks(
+      affectedTasks.map((t) => t.id),
+      patch
+    );
+
+    if (patch.moveToSomeday) {
+      await cancelPendingRemindersForTaskIds(
+        affectedTasks.map((t) => t.id),
+        reminders
+      );
+    } else if (patch.dueDate !== undefined) {
+      for (const t of affectedTasks) {
+        if ((t.reminderRules?.length ?? 0) > 0) {
+          await syncRemindersForTask(
+            user.uid,
+            {
+              ...t,
+              dueDate: patch.dueDate,
+              areaId: patch.areaId !== undefined ? patch.areaId : t.areaId,
+              priority:
+                patch.priority !== undefined ? patch.priority : t.priority,
+            },
+            reminders,
+            settings
+          );
+        }
+      }
+    }
+
+    const countLabel = `${affectedTasks.length} ${
+      affectedTasks.length === 1 ? 'task' : 'tasks'
+    }`;
+    let message = `Updated ${countLabel}`;
+    if (patch.moveToSomeday) {
+      message = `Moved ${countLabel} to Someday`;
+    } else if (patch.dueDate !== undefined) {
+      message =
+        patch.dueDate === null
+          ? `Cleared due date for ${countLabel}`
+          : `Rescheduled ${countLabel} to ${formatReadableDate(
+              patch.dueDate,
+              todayStr
+            )}`;
+    } else if (patch.areaId !== undefined) {
+      const targetArea = patch.areaId
+        ? areas.find((a) => a.id === patch.areaId)
+        : null;
+      message = targetArea
+        ? `Assigned ${countLabel} to ${targetArea.name}`
+        : `Moved ${countLabel} to Inbox`;
+    } else if (patch.priority !== undefined) {
+      const pLabel =
+        patch.priority === 'none'
+          ? 'no priority'
+          : `${patch.priority} priority`;
+      message = `Set ${pLabel} for ${countLabel}`;
+    }
+
+    showToast(message, async () => {
+      await restoreTasksBatch(snapshots);
+      if (patch.moveToSomeday || patch.dueDate !== undefined) {
+        for (const t of affectedTasks) {
+          if ((t.reminderRules?.length ?? 0) > 0) {
+            await syncRemindersForTask(
+              user.uid,
+              t,
+              remindersRef.current,
+              settingsRef.current
+            );
+          }
+        }
+      }
+    });
+  };
+
   const handleCreateTaskForReview = async (
     input: CreateTaskInput
   ): Promise<string> => {
@@ -3769,6 +3880,19 @@ function PlannerShell() {
             </button>
             <button
               type="button"
+              onClick={() => setChatDrawerOpen(true)}
+              aria-label="Open Assistant Chat Drawer (Ctrl+J)"
+              title="Quick Chat Drawer (Ctrl/Cmd+J)"
+              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                chatDrawerOpen
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setShortcutsOpen(true)}
               aria-label="Keyboard shortcuts (?)"
               title="Keyboard shortcuts (?)"
@@ -3798,10 +3922,16 @@ function PlannerShell() {
             <PWAInstallButton />
             <button
               type="button"
-              onClick={() => setRoute({ type: 'assistant', tab: 'chat' })}
-              aria-label="Open Assistant and Voice Transcription"
+              onClick={() => {
+                if (route.type === 'assistant') {
+                  setRoute({ type: 'assistant', tab: 'chat' });
+                } else {
+                  setChatDrawerOpen(true);
+                }
+              }}
+              aria-label="Open Assistant Chat"
               className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
-                route.type === 'assistant'
+                route.type === 'assistant' || chatDrawerOpen
                   ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
@@ -3893,6 +4023,7 @@ function PlannerShell() {
               onToggleStatus={handleToggleTask}
               onSelectTask={(task) => setSelectedTaskId(task.id)}
               onQuickAssign={handleQuickAssign}
+              onBatchUpdateTasks={handleBatchUpdateTasks}
               onToggleStar={handleToggleStar}
               onNavigateArea={(areaId) => setRoute({ type: 'area', areaId })}
             />
@@ -3923,6 +4054,7 @@ function PlannerShell() {
               onToggleStatus={handleToggleTask}
               onSelectTask={(task) => setSelectedTaskId(task.id)}
               onQuickAssign={handleQuickAssign}
+              onBatchUpdateTasks={handleBatchUpdateTasks}
               onToggleStar={handleToggleStar}
               onMakeTaskFromEvent={handleMakeTaskFromEvent}
             />
@@ -4248,7 +4380,11 @@ function PlannerShell() {
               role="menuitem"
               onClick={() => {
                 setFabMenuOpen(false);
-                setRoute({ type: 'assistant', tab: 'chat' });
+                if (route.type === 'assistant') {
+                  setRoute({ type: 'assistant', tab: 'chat' });
+                } else {
+                  setChatDrawerOpen(true);
+                }
               }}
               className="w-full min-h-[50px] px-4 py-3 rounded-xl text-left text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-100 dark:active:bg-slate-800 flex items-center gap-3"
             >
@@ -4577,6 +4713,18 @@ function PlannerShell() {
         onSelectSomeday={() => setRoute({ type: 'someday' })}
         onSelectSettings={() => setRoute({ type: 'settings' })}
         onSelectAssistant={(tab) => setRoute({ type: 'assistant', tab: tab || 'chat' })}
+      />
+
+      {/* Slide-Over Gemini Multi-Turn Chatbot Drawer (accessible from any screen) */}
+      <ChatbotDrawer
+        open={chatDrawerOpen}
+        onClose={() => setChatDrawerOpen(false)}
+        onExpandToFullView={() => setRoute({ type: 'assistant', tab: 'chat' })}
+        todayStr={todayStr}
+        areas={areas}
+        tasks={tasks}
+        events={calendarEvents}
+        onAddTaskToInbox={handleAddTaskToInbox}
       />
     </div>
   );

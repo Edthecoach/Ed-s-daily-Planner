@@ -39,21 +39,22 @@ async function startServer() {
       history?: unknown;
       message?: unknown;
       plannerContext?: unknown;
+      customSystemInstruction?: unknown;
     };
 
-    const rawModel = (body?.model || 'gemini-4-hydrogen') as GeminiChatModelId;
+    const rawModel = (body?.model || 'gemini-4-neon') as GeminiChatModelId;
     if (!ALLOWED_CHAT_MODELS.has(rawModel)) {
       res.status(400).json({ error: 'Unsupported model selected.' });
       return;
     }
 
-    const rawRole = (body?.roleId || 'daily-planner') as AssistantRoleId;
+    const rawRole = (body?.roleId || 'interactive-coach') as AssistantRoleId;
     const roleId: AssistantRoleId = Object.prototype.hasOwnProperty.call(
       ROLE_SYSTEM_INSTRUCTIONS,
       rawRole
     )
       ? rawRole
-      : 'daily-planner';
+      : 'interactive-coach';
 
     const message = typeof body?.message === 'string' ? body.message.trim() : '';
     if (!message) {
@@ -76,6 +77,10 @@ async function startServer() {
 
     const plannerContext =
       typeof body?.plannerContext === 'string' ? body.plannerContext : undefined;
+    const customSystemInstruction =
+      typeof body?.customSystemInstruction === 'string'
+        ? body.customSystemInstruction.trim().slice(0, 2500)
+        : undefined;
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -95,6 +100,7 @@ async function startServer() {
         history,
         message: message.slice(0, 12000),
         plannerContext,
+        customSystemInstruction,
         onChunk: (chunkText) => {
           writeEvent({ text: chunkText });
         },

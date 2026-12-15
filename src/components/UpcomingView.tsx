@@ -1,5 +1,11 @@
-import React from 'react';
-import { CalendarDays, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CalendarDays,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  CheckSquare,
+} from 'lucide-react';
 import { Area, Task } from '../types/planner';
 import {
   CalendarEvent,
@@ -12,10 +18,12 @@ import {
   sortEventsForDay,
 } from '../utils/calendarUtils';
 import { formatReadableDate, getOffsetDateString } from '../utils/plannerUtils';
+import { BatchTaskUpdatePatch } from '../services/plannerRepository';
 import { Client, Session } from '../coaching/types';
 import { detectUnknownCoachingCalendarEvent } from '../coaching/coachingUtils';
 import { CalendarEventRow } from './CalendarEventRow';
 import { TaskRowItem } from './TaskRowItem';
+import { BatchActionToolbar } from './BatchActionToolbar';
 
 interface UpcomingViewProps {
   tasks: Task[];
@@ -39,6 +47,10 @@ interface UpcomingViewProps {
   onToggleStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
   onQuickAssign: (taskId: string, areaId: string | null, dueDate: string | null) => void;
+  onBatchUpdateTasks?: (
+    taskIds: string[],
+    patch: BatchTaskUpdatePatch
+  ) => Promise<void>;
   onToggleStar: (task: Task) => void;
   onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
 }
@@ -62,9 +74,17 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onToggleStatus,
   onSelectTask,
   onQuickAssign,
+  onBatchUpdateTasks,
   onToggleStar,
   onMakeTaskFromEvent,
 }) => {
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isApplyingBatch, setIsApplyingBatch] = useState(false);
+  const lastSelectedTaskIdRef = useRef<string | null>(null);
+
   const areasMap = new Map<string, Area>(areas.map((a) => [a.id, a]));
   const clientsMap = new Map<string, Client>(clients.map((c) => [c.id, c]));
   const calendarsMap = new Map<string, CalendarMapping>(
@@ -117,6 +137,109 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     };
   });
 
+  const selectableTaskIds = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const day of days) {
+      for (const task of day.dayTasks) {
+        if (!seen.has(task.id)) {
+          seen.add(task.id);
+          ordered.push(task.id);
+        }
+      }
+    }
+    return ordered;
+  }, [days]);
+
+  const selectableIdsKey = selectableTaskIds.join('|');
+  useEffect(() => {
+    const visibleSet = new Set(selectableTaskIds);
+    setSelectedTaskIds((prev) => {
+      let changed = false;
+      for (const id of prev) {
+        if (!visibleSet.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleSet.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [selectableIdsKey]);
+
+  const handleExitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedTaskIds(new Set());
+    lastSelectedTaskIdRef.current = null;
+  };
+
+  const handleToggleSelect = (taskId: string, shiftKey?: boolean) => {
+    setSelectedTaskIds((prev) => {
+      const next = new Set(prev);
+      if (shiftKey && lastSelectedTaskIdRef.current) {
+        const startIdx = selectableTaskIds.indexOf(
+          lastSelectedTaskIdRef.current
+        );
+        const endIdx = selectableTaskIds.indexOf(taskId);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [from, to] =
+            startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          const shouldSelect = !prev.has(taskId);
+          for (let i = from; i <= to; i += 1) {
+            if (shouldSelect) {
+              next.add(selectableTaskIds[i]);
+            } else {
+              next.delete(selectableTaskIds[i]);
+            }
+          }
+          lastSelectedTaskIdRef.current = taskId;
+          return next;
+        }
+      }
+      if (next.has(taskId)) {
+        next.delete(taskId);
+      } else {
+        next.add(taskId);
+      }
+      lastSelectedTaskIdRef.current = taskId;
+      return next;
+    });
+  };
+
+  const handleToggleDaySelection = (dayTasks: Task[]) => {
+    const ids = dayTasks.map((t) => t.id);
+    if (ids.length === 0) return;
+    setSelectedTaskIds((prev) => {
+      const allInDaySelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (allInDaySelected) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleApplyBatchUpdate = async (patch: BatchTaskUpdatePatch) => {
+    if (!onBatchUpdateTasks || selectedTaskIds.size === 0 || isApplyingBatch) {
+      return;
+    }
+    setIsApplyingBatch(true);
+    try {
+      await onBatchUpdateTasks(Array.from(selectedTaskIds), patch);
+      handleExitSelectionMode();
+    } finally {
+      setIsApplyingBatch(false);
+    }
+  };
+
   const totalItemsNext7Days = days.reduce(
     (sum, day) => sum + day.dayEvents.length + day.dayTasks.length,
     0
@@ -130,7 +253,11 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     : null;
 
   return (
-    <div className="space-y-6 pb-24 lg:pb-12 max-w-4xl">
+    <div
+      className={`space-y-6 max-w-4xl ${
+        selectionMode ? 'pb-44 lg:pb-28' : 'pb-24 lg:pb-12'
+      }`}
+    >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -146,13 +273,35 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           </p>
         </div>
 
-        {calendarSettings.connected && (
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            {calendarTokenExpired ? (
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {onBatchUpdateTasks && (
+            <button
+              type="button"
+              onClick={() => {
+                if (selectionMode) {
+                  handleExitSelectionMode();
+                } else {
+                  setSelectionMode(true);
+                }
+              }}
+              disabled={!selectionMode && selectableTaskIds.length === 0}
+              className={`min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl text-sm sm:text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 ${
+                selectionMode
+                  ? 'bg-sky-600 text-white hover:bg-sky-700'
+                  : 'border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CheckSquare className="w-4 h-4 shrink-0" />
+              <span>{selectionMode ? 'Done selecting' : 'Select'}</span>
+            </button>
+          )}
+
+          {calendarSettings.connected &&
+            (calendarTokenExpired ? (
               <button
                 type="button"
                 onClick={onReconnectCalendar}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600 transition-colors whitespace-nowrap shrink-0"
               >
                 Reconnect Google Calendar
               </button>
@@ -161,16 +310,15 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 type="button"
                 onClick={onSyncNow}
                 disabled={isSyncingCalendar}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
                 />
                 {isSyncingCalendar ? 'Syncing...' : 'Sync now'}
               </button>
-            )}
-          </div>
-        )}
+            ))}
+        </div>
       </div>
 
       {calendarSyncError && (
@@ -194,31 +342,46 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         <div className="space-y-6">
           {days.map((day) => {
             const totalForDay = day.dayEvents.length + day.dayTasks.length;
+            const allDayTasksSelected =
+              day.dayTasks.length > 0 &&
+              day.dayTasks.every((t) => selectedTaskIds.has(t.id));
+
             return (
               <section
                 key={day.dateStr}
                 className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden"
               >
-                <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                   <h2 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                     {day.title}
                   </h2>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {day.dayEvents.length > 0
-                      ? `${day.dayEvents.length} ${
-                          day.dayEvents.length === 1 ? 'event' : 'events'
-                        }`
-                      : ''}
-                    {day.dayEvents.length > 0 && day.dayTasks.length > 0
-                      ? ' · '
-                      : ''}
-                    {day.dayTasks.length > 0
-                      ? `${day.dayTasks.length} ${
-                          day.dayTasks.length === 1 ? 'task' : 'tasks'
-                        }`
-                      : ''}
-                    {totalForDay === 0 ? 'Clear' : ''}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    {selectionMode && day.dayTasks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleDaySelection(day.dayTasks)}
+                        className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                      >
+                        {allDayTasksSelected ? 'Deselect day' : 'Select day'}
+                      </button>
+                    )}
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {day.dayEvents.length > 0
+                        ? `${day.dayEvents.length} ${
+                            day.dayEvents.length === 1 ? 'event' : 'events'
+                          }`
+                        : ''}
+                      {day.dayEvents.length > 0 && day.dayTasks.length > 0
+                        ? ' · '
+                        : ''}
+                      {day.dayTasks.length > 0
+                        ? `${day.dayTasks.length} ${
+                            day.dayTasks.length === 1 ? 'task' : 'tasks'
+                          }`
+                        : ''}
+                      {totalForDay === 0 ? 'Clear' : ''}
+                    </span>
+                  </div>
                 </div>
 
                 {totalForDay === 0 ? (
@@ -273,6 +436,9 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         todayStr={todayStr}
                         showAreaLabel={true}
                         canStarMore={canStarMore}
+                        selectionMode={selectionMode}
+                        isSelected={selectedTaskIds.has(task.id)}
+                        onToggleSelect={handleToggleSelect}
                         onToggleStatus={onToggleStatus}
                         onSelectTask={onSelectTask}
                         onQuickAssign={onQuickAssign}
@@ -286,6 +452,24 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           })}
         </div>
       )}
+
+      {selectionMode && onBatchUpdateTasks && (
+        <BatchActionToolbar
+          selectedCount={selectedTaskIds.size}
+          totalSelectableCount={selectableTaskIds.length}
+          areas={areas}
+          todayStr={todayStr}
+          isApplying={isApplyingBatch}
+          onSelectAll={() => setSelectedTaskIds(new Set(selectableTaskIds))}
+          onClearSelection={() => {
+            setSelectedTaskIds(new Set());
+            lastSelectedTaskIdRef.current = null;
+          }}
+          onExitSelectionMode={handleExitSelectionMode}
+          onApplyBatchUpdate={handleApplyBatchUpdate}
+        />
+      )}
     </div>
   );
 };
+
