@@ -13,6 +13,7 @@ import {
   SkipForward,
   Star,
   Bell,
+  CalendarPlus,
 } from 'lucide-react';
 import {
   Area,
@@ -70,6 +71,7 @@ interface TaskDetailSheetProps {
   onCreateSubtask: (input: CreateTaskInput) => Promise<void>;
   onReorderSubtasks: (orderedSubtasks: Task[]) => Promise<void>;
   onDeleteTask: (taskId: string, scope: RecurringMutationScope) => Promise<void>;
+  onBlockTimeOnCalendar?: (task: Task) => void;
 }
 
 type RepeatPreset =
@@ -141,6 +143,7 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
   onCreateSubtask,
   onReorderSubtasks,
   onDeleteTask,
+  onBlockTimeOnCalendar,
 }) => {
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -610,6 +613,18 @@ export const TaskDetailSheet: React.FC<TaskDetailSheetProps> = ({
                   className={`w-4 h-4 ${isStarredToday ? 'fill-current' : ''}`}
                 />
                 <span>Top 3</span>
+              </button>
+            )}
+
+            {task.status === 'open' && onBlockTimeOnCalendar && (
+              <button
+                type="button"
+                onClick={() => onBlockTimeOnCalendar(task)}
+                title="Block focus time on Google Calendar"
+                className="min-h-[40px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40 transition-colors whitespace-nowrap shrink-0"
+              >
+                <CalendarPlus className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Block time</span>
               </button>
             )}
 

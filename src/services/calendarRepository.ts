@@ -33,7 +33,7 @@ import {
 import { resolveEventAreaId } from '../utils/calendarUtils';
 
 export const CALENDAR_OAUTH_SCOPES = [
-  'https://www.googleapis.com/auth/calendar.events.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
 ] as const;
 
@@ -1120,3 +1120,168 @@ async function runSyncAllEnabledCalendarsInternal(
     };
   }
 }
+
+export interface CreateTimeBlockParams {
+  calendarId: string;
+  title: string;
+  description?: string;
+  dateYmd: string; // YYYY-MM-DD
+  startTimeHHMM: string; // HH:MM (24h)
+  durationMinutes: number;
+}
+
+export interface CreateTimeBlockResult {
+  ok: boolean;
+  googleEventId?: string;
+  htmlLink?: string;
+  tokenExpired?: boolean;
+  insufficientScope?: boolean;
+  error?: string;
+}
+
+function addMinutesToLocalDateTime(
+  dateYmd: string,
+  startTimeHHMM: string,
+  durationMinutes: number
+): { startLocalIso: string; endLocalIso: string } {
+  const [y, m, d] = dateYmd.split('-').map(Number);
+  const [hh, mm] = startTimeHHMM.split(':').map(Number);
+  const startDate = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0, 0);
+  const endDate = new Date(startDate.getTime() + Math.max(5, durationMinutes) * 60_000);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const formatLocal = (dt: Date) =>
+    `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}T${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:00`;
+  return {
+    startLocalIso: formatLocal(startDate),
+    endLocalIso: formatLocal(endDate),
+  };
+}
+
+/**
+ * Creates a confirmed time-block event directly in the user's Google Calendar
+ * and immediately caches it into Firestore so Today/Upcoming timelines reflect it right away.
+ * Must ONLY be invoked after explicit user confirmation in TimeBlockModal.
+ */
+export async function createGoogleCalendarTimeBlock(
+  uid: string,
+  settings: CalendarSettings,
+  params: CreateTimeBlockParams
+): Promise<CreateTimeBlockResult> {
+  if (!cachedCalendarAccessToken) {
+    return {
+      ok: false,
+      tokenExpired: true,
+      error: 'Reconnect Google Calendar to create a time block.',
+    };
+  }
+
+  const calendarId = (params.calendarId || 'primary').trim();
+  const title = params.title.trim().slice(0, 500);
+  if (!title) {
+    return { ok: false, error: 'Please enter a title for the time block.' };
+  }
+
+  const { startLocalIso, endLocalIso } = addMinutesToLocalDateTime(
+    params.dateYmd,
+    params.startTimeHHMM,
+    params.durationMinutes
+  );
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+  try {
+    const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+      calendarId
+    )}/events`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cachedCalendarAccessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        summary: title,
+        description: (params.description || '').trim().slice(0, 4000) || undefined,
+        start: {
+          dateTime: startLocalIso,
+          timeZone,
+        },
+        end: {
+          dateTime: endLocalIso,
+          timeZone,
+        },
+      }),
+    });
+
+    if (res.status === 401) {
+      clearCalendarAccessToken();
+      return {
+        ok: false,
+        tokenExpired: true,
+        error: 'Your Google Calendar session expired. Reconnect to continue.',
+      };
+    }
+
+    if (res.status === 403) {
+      return {
+        ok: false,
+        insufficientScope: true,
+        error:
+          'Google Calendar needs write permission to create events. Click Reconnect to grant access.',
+      };
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        error: `Could not create Google Calendar event (${res.status})${
+          errText ? `: ${errText.slice(0, 120)}` : ''
+        }`,
+      };
+    }
+
+    const created = (await res.json()) as GoogleCalendarEventRaw;
+
+    // Immediately cache the created event into Firestore so Timeline updates without waiting for full sync
+    const matchingMapping: CalendarMapping =
+      settings.calendars.find((c) => c.calendarId === calendarId) || {
+        calendarId,
+        summary: calendarId === 'primary' ? 'Primary Calendar' : calendarId,
+        primary: calendarId === 'primary',
+        enabled: true,
+        defaultAreaId: null,
+        syncToken: null,
+        color: '#0284c7',
+      };
+
+    if (created && created.id) {
+      try {
+        await applySyncedEventsToFirestore(
+          uid,
+          matchingMapping,
+          settings.keywordRules,
+          [created],
+          new Set<string>()
+        );
+      } catch {
+        // Event was created in Google Calendar; Firestore will reconcile on next sync
+      }
+    }
+
+    return {
+      ok: true,
+      googleEventId: created.id,
+      htmlLink: typeof created.htmlLink === 'string' ? created.htmlLink : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not reach Google Calendar right now.',
+    };
+  }
+}
+

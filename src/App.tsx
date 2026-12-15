@@ -69,6 +69,7 @@ import {
 } from './services/plannerRepository';
 import {
   connectGoogleCalendar,
+  createGoogleCalendarTimeBlock,
   disconnectGoogleCalendar,
   getDefaultCalendarSettings,
   hasCalendarAccessToken,
@@ -78,6 +79,15 @@ import {
   syncAllEnabledCalendars,
   updateCalendarMappingsAndRules,
 } from './services/calendarRepository';
+import {
+  DailyCheckinRecord,
+  FocusSessionRecord,
+  logFocusSessionToCloud,
+  saveDailyCheckinToCloud,
+  subscribeToDailyCheckins,
+  subscribeToFocusSessions,
+} from './services/productivitySyncRepository';
+import { ProposedPlannerAction } from './services/geminiClient';
 import {
   cancelPendingRemindersForTaskIds,
   deleteRemindersForSessionIds,
@@ -139,6 +149,12 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { UndoToast, UndoToastItem } from './components/UndoToast';
 import { MobileAreasSheet } from './components/MobileAreasSheet';
 import { ChatbotDrawer } from './components/ChatbotDrawer';
+import { EveningShutdownModal } from './components/EveningShutdownModal';
+import {
+  ConfirmTimeBlockPayload,
+  ConfirmTimeBlockOutcome,
+  TimeBlockModal,
+} from './components/TimeBlockModal';
 import { TrashItem } from './types/trash';
 import {
   moveProjectToTrash,
@@ -546,8 +562,20 @@ function PlannerShell() {
   const [route, setRoute] = useState<ActiveRoute>({ type: 'today' });
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [eveningShutdownOpen, setEveningShutdownOpen] = useState(false);
+  const [timeBlockTask, setTimeBlockTask] = useState<Task | null>(null);
+  const [focusSessions, setFocusSessions] = useState<FocusSessionRecord[]>([]);
+  const [dailyCheckins, setDailyCheckins] = useState<DailyCheckinRecord[]>([]);
 
   const todayStr = getTodayDateString();
+  const todayFocusSessions = useMemo(
+    () => focusSessions.filter((s) => s.date === todayStr),
+    [focusSessions, todayStr]
+  );
+  const todayCheckin = useMemo(
+    () => dailyCheckins.find((c) => c.date === todayStr) || null,
+    [dailyCheckins, todayStr]
+  );
 
   // Capture notification click deep-link parameters (?taskId=...&notifAction=...&reminderId=...&openView=review|coaching&sessionId=...)
   useEffect(() => {
@@ -686,6 +714,10 @@ function PlannerShell() {
       setCalendarSyncError(null);
       setHasLoadedCalendarSettings(false);
       setHasLoadedCalendarEvents(false);
+      setFocusSessions([]);
+      setDailyCheckins([]);
+      setEveningShutdownOpen(false);
+      setTimeBlockTask(null);
       hasTriggeredInitialSyncRef.current = false;
       handledForegroundReminderIdsRef.current.clear();
       handledWritingReminderDateRef.current = null;
@@ -891,6 +923,14 @@ function PlannerShell() {
       if (!cancelled) setTrashItems(nextTrash);
     });
 
+    const unsubFocusSessions = subscribeToFocusSessions(uid, (nextSessions) => {
+      if (!cancelled) setFocusSessions(nextSessions);
+    });
+
+    const unsubDailyCheckins = subscribeToDailyCheckins(uid, (nextCheckins) => {
+      if (!cancelled) setDailyCheckins(nextCheckins);
+    });
+
     return () => {
       cancelled = true;
       unsubSettings();
@@ -926,6 +966,8 @@ function PlannerShell() {
       unsubDevotionLogs();
       unsubDevotionPlans();
       unsubTrash();
+      unsubFocusSessions();
+      unsubDailyCheckins();
     };
   }, [authReady, uid]);
 
@@ -3078,6 +3120,194 @@ function PlannerShell() {
     });
   };
 
+  const handleCreateSmartTask = async (input: CreateTaskInput) => {
+    const validAreaId =
+      input.areaId && areas.some((a) => a.id === input.areaId && !a.archived)
+        ? input.areaId
+        : null;
+    await createTask(user.uid, {
+      ...input,
+      areaId: validAreaId,
+      parentId: null,
+      position: Date.now(),
+    });
+    const targetArea = validAreaId
+      ? areas.find((a) => a.id === validAreaId)
+      : null;
+    const contextParts: string[] = [];
+    if (targetArea) contextParts.push(targetArea.name);
+    if (input.dueDate) {
+      contextParts.push(formatReadableDate(input.dueDate, todayStr));
+    }
+    showToast(
+      contextParts.length > 0
+        ? `Added "${input.title}" (${contextParts.join(' · ')})`
+        : `Added "${input.title}" to Inbox`
+    );
+  };
+
+  const handleCompleteFocusSession = async (info: {
+    durationMinutes: number;
+    taskId: string | null;
+    taskTitle: string;
+  }) => {
+    await logFocusSessionToCloud(user.uid, {
+      date: todayStr,
+      durationMinutes: info.durationMinutes,
+      taskId: info.taskId,
+      taskTitle: info.taskTitle,
+    });
+    showToast(`Logged ${info.durationMinutes}m focus session`);
+  };
+
+  const handleCommitTomorrowTop3 = async (
+    taskIds: string[],
+    tomorrowStr: string
+  ) => {
+    const validIds = taskIds.filter((id) => tasks.some((t) => t.id === id));
+    if (validIds.length === 0) return;
+    await batchUpdateTasks(validIds, {
+      dueDate: tomorrowStr,
+      starredDate: tomorrowStr,
+    });
+    showToast(
+      `Pinned ${validIds.length} ${
+        validIds.length === 1 ? 'task' : 'tasks'
+      } for tomorrow’s Top 3`
+    );
+  };
+
+  const handleSaveDailyCheckin = async (input: {
+    date: string;
+    wins: string;
+    gratitude: string;
+    tomorrowTop3TaskIds: string[];
+    sweptCount: number;
+    completedTodayCount: number;
+    focusedMinutesToday: number;
+  }) => {
+    await saveDailyCheckinToCloud(user.uid, input);
+    showToast('Evening shutdown saved');
+  };
+
+  const handleExecuteProposedAction = async (
+    action: ProposedPlannerAction
+  ): Promise<void> => {
+    if (action.type === 'create_tasks') {
+      const items = action.payload.tasks || [];
+      if (items.length === 0) return;
+      const createdIds: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const validAreaId =
+          item.areaId && areas.some((a) => a.id === item.areaId && !a.archived)
+            ? item.areaId
+            : null;
+        const createdId = await createTask(user.uid, {
+          title: item.title,
+          notes: item.notes || '',
+          areaId: validAreaId,
+          dueDate: item.dueDate ?? null,
+          dueTime: item.dueTime ?? null,
+          priority: item.priority ?? 'none',
+          parentId: null,
+          position: Date.now() + i,
+        });
+        createdIds.push(createdId);
+      }
+      const label = `${createdIds.length} ${
+        createdIds.length === 1 ? 'task' : 'tasks'
+      }`;
+      showToast(`Created ${label} from Assistant`, async () => {
+        for (const id of createdIds) {
+          await deleteTaskWithSubtasks(id, tasksRef.current, 'this_only');
+        }
+      });
+      return;
+    }
+
+    const rawTaskIds = action.payload.taskIds || [];
+    const validTaskIds = rawTaskIds.filter((id) =>
+      tasks.some((t) => t.id === id)
+    );
+    if (validTaskIds.length === 0) {
+      showToast('No matching tasks found to update');
+      return;
+    }
+
+    if (action.type === 'reschedule_tasks') {
+      await handleBatchUpdateTasks(validTaskIds, {
+        dueDate: action.payload.dueDate ?? null,
+      });
+    } else if (action.type === 'assign_area') {
+      const validAreaId =
+        action.payload.areaId &&
+        areas.some((a) => a.id === action.payload.areaId && !a.archived)
+          ? action.payload.areaId
+          : null;
+      await handleBatchUpdateTasks(validTaskIds, { areaId: validAreaId });
+    } else if (action.type === 'move_to_someday') {
+      await handleBatchUpdateTasks(validTaskIds, { moveToSomeday: true });
+    }
+  };
+
+  const handleConfirmTimeBlock = async (
+    payload: ConfirmTimeBlockPayload
+  ): Promise<ConfirmTimeBlockOutcome> => {
+    const result = await createGoogleCalendarTimeBlock(
+      user.uid,
+      calendarSettings,
+      {
+        calendarId: payload.calendarId,
+        title: payload.title,
+        description: payload.task.notes || undefined,
+        dateYmd: payload.dateYmd,
+        startTimeHHMM: payload.startTimeHHMM,
+        durationMinutes: payload.durationMinutes,
+      }
+    );
+
+    if (result.tokenExpired) {
+      setCalendarTokenExpired(true);
+    }
+
+    if (result.ok) {
+      if (payload.updateTaskSchedule) {
+        await handleSaveTaskDetails(
+          payload.task,
+          {
+            title: payload.task.title,
+            notes: payload.task.notes,
+            areaId: payload.task.areaId,
+            status: payload.task.status,
+            dueDate: payload.dateYmd,
+            dueTime: payload.startTimeHHMM,
+            priority: payload.task.priority,
+            reminderAt: payload.task.reminderAt,
+            reminderRules: payload.task.reminderRules,
+            position: payload.task.position,
+            recurrence: payload.task.recurrence,
+            seriesId: payload.task.seriesId,
+            clientId: payload.task.clientId ?? null,
+            sessionId: payload.task.sessionId ?? null,
+            waitingOnClient: payload.task.waitingOnClient ?? false,
+            projectId: payload.task.projectId ?? null,
+            milestoneId: payload.task.milestoneId ?? null,
+          },
+          'this_only'
+        );
+      }
+      showToast(`Blocked "${payload.title}" on Google Calendar`);
+    }
+
+    return {
+      ok: result.ok,
+      tokenExpired: result.tokenExpired,
+      insufficientScope: result.insufficientScope,
+      error: result.error,
+    };
+  };
+
   const handleSaveTaskDetails = async (
     task: Task,
     input: UpdateTaskDetailsInput,
@@ -4026,6 +4256,12 @@ function PlannerShell() {
               onBatchUpdateTasks={handleBatchUpdateTasks}
               onToggleStar={handleToggleStar}
               onNavigateArea={(areaId) => setRoute({ type: 'area', areaId })}
+              todayFocusSessions={todayFocusSessions}
+              todayCheckin={todayCheckin}
+              onCompleteFocusSession={handleCompleteFocusSession}
+              onOpenEveningShutdown={() => setEveningShutdownOpen(true)}
+              onCreateSmartTask={handleCreateSmartTask}
+              onBlockTimeOnCalendar={(task) => setTimeBlockTask(task)}
             />
             </ErrorBoundary>
           )}
@@ -4057,6 +4293,7 @@ function PlannerShell() {
               onBatchUpdateTasks={handleBatchUpdateTasks}
               onToggleStar={handleToggleStar}
               onMakeTaskFromEvent={handleMakeTaskFromEvent}
+              onBlockTimeOnCalendar={(task) => setTimeBlockTask(task)}
             />
             </Suspense>
             </ErrorBoundary>
@@ -4087,6 +4324,8 @@ function PlannerShell() {
               prayerRequests={prayerRequests}
               serviceRoles={serviceRoles}
               devotionLogs={devotionLogs}
+              focusSessions={focusSessions}
+              dailyCheckins={dailyCheckins}
               onQuickAddPrayer={handleQuickAddPrayerFromReview}
               coachingAttentionDays={settings.coachingAttentionDays}
               onSaveWeeklyReview={handleSaveWeeklyReview}
@@ -4298,12 +4537,14 @@ function PlannerShell() {
             <ErrorBoundary moduleName="Assistant & Voice" resetKey="assistant">
             <Suspense fallback={<LoadingSkeleton variant="page" />}>
             <AssistantView
+              uid={user.uid}
               initialTab={route.tab}
               todayStr={todayStr}
               areas={areas}
               tasks={tasks}
               events={calendarEvents}
               onAddTaskToInbox={handleAddTaskToInbox}
+              onExecuteProposedAction={handleExecuteProposedAction}
             />
             </Suspense>
             </ErrorBoundary>
@@ -4530,7 +4771,10 @@ function PlannerShell() {
       <QuickCaptureModal
         isOpen={quickCaptureOpen}
         onClose={() => setQuickCaptureOpen(false)}
+        areas={areas}
+        todayStr={todayStr}
         onCaptureToInbox={handleAddTaskToInbox}
+        onCaptureTask={handleCreateSmartTask}
       />
 
       {/* In-App Due Reminder Banners (shown instead of system push while app is open) */}
@@ -4560,6 +4804,41 @@ function PlannerShell() {
         onCreateSubtask={handleCreateSubtask}
         onReorderSubtasks={handleReorderSubtasks}
         onDeleteTask={handleDeleteTask}
+        onBlockTimeOnCalendar={(task) => setTimeBlockTask(task)}
+      />
+
+      {/* 2-Minute Evening Shutdown Ritual Modal */}
+      <EveningShutdownModal
+        isOpen={eveningShutdownOpen}
+        onClose={() => setEveningShutdownOpen(false)}
+        todayStr={todayStr}
+        tasks={tasks}
+        areas={areas}
+        focusSessions={todayFocusSessions}
+        existingCheckin={todayCheckin}
+        onToggleTaskStatus={handleToggleTask}
+        onRescheduleTask={(taskId, dueDate) => {
+          const target = tasks.find((t) => t.id === taskId);
+          return handleQuickAssign(taskId, target?.areaId ?? null, dueDate);
+        }}
+        onMoveToSomeday={handleMoveToSomeday}
+        onBatchMoveToTomorrow={(taskIds, tomorrowStr) =>
+          handleBatchUpdateTasks(taskIds, { dueDate: tomorrowStr })
+        }
+        onCreateTomorrowTask={handleCreateTaskForReview}
+        onCommitTomorrowTop3={handleCommitTomorrowTop3}
+        onSaveCheckin={handleSaveDailyCheckin}
+      />
+
+      {/* Two-Way Google Calendar Time-Blocking Confirmation Modal */}
+      <TimeBlockModal
+        task={timeBlockTask}
+        todayStr={todayStr}
+        calendarSettings={calendarSettings}
+        calendarTokenExpired={calendarTokenExpired}
+        onClose={() => setTimeBlockTask(null)}
+        onReconnectCalendar={handleConnectGoogleCalendar}
+        onConfirmTimeBlock={handleConfirmTimeBlock}
       />
 
       {/* Quick Log Modal for Words or Study (launched from Today view) */}
@@ -4717,6 +4996,7 @@ function PlannerShell() {
 
       {/* Slide-Over Gemini Multi-Turn Chatbot Drawer (accessible from any screen) */}
       <ChatbotDrawer
+        uid={user.uid}
         open={chatDrawerOpen}
         onClose={() => setChatDrawerOpen(false)}
         onExpandToFullView={() => setRoute({ type: 'assistant', tab: 'chat' })}
@@ -4725,6 +5005,7 @@ function PlannerShell() {
         tasks={tasks}
         events={calendarEvents}
         onAddTaskToInbox={handleAddTaskToInbox}
+        onExecuteProposedAction={handleExecuteProposedAction}
       />
     </div>
   );

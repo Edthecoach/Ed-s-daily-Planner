@@ -1905,6 +1905,7 @@ export interface BatchTaskUpdatePatch {
   dueDate?: string | null;
   areaId?: string | null;
   priority?: TaskPriority;
+  starredDate?: string | null;
   moveToSomeday?: boolean;
 }
 
@@ -1942,6 +1943,9 @@ export async function batchUpdateTasks(
     }
     if (patch.priority !== undefined) {
       updatePayload.priority = patch.priority;
+    }
+    if (patch.starredDate !== undefined) {
+      updatePayload.starredDate = sanitizeDate(patch.starredDate);
     }
   }
 

@@ -1,10 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   ArrowUp,
+  CalendarClock,
   Check,
+  CheckCircle2,
+  Cloud,
   Copy,
+  FolderInput,
   History,
+  ListPlus,
   Loader2,
   Mic,
   Plus,
@@ -12,6 +18,7 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Area, Task } from '../types/planner';
 import { CalendarEvent } from '../types/calendar';
@@ -20,9 +27,11 @@ import {
   ChatMessage,
   GEMINI_CHAT_MODELS,
   GeminiChatModelId,
+  ProposedPlannerAction,
 } from '../services/geminiClient';
 import { useGeminiChat } from '../hooks/useGeminiChat';
 import { useLiveTranscription } from '../hooks/useLiveTranscription';
+import { formatReadableDate } from '../utils/plannerUtils';
 
 /**
  * Safely renders structured assistant responses using React elements
@@ -143,11 +152,13 @@ export function FormattedMessageBody({ text }: { text: string }) {
 }
 
 interface GeminiChatPanelProps {
+  uid?: string | null;
   todayStr: string;
   areas: Area[];
   tasks: Task[];
   events: CalendarEvent[];
   onAddTaskToInbox: (title: string) => Promise<void>;
+  onExecuteProposedAction?: (action: ProposedPlannerAction) => Promise<void>;
   /** Compact layout for slide-over drawer vs full-page Assistant view */
   variant?: 'page' | 'drawer';
   /** Optional externally injected draft (e.g. from AudioTranscribePanel) */
@@ -156,11 +167,13 @@ interface GeminiChatPanelProps {
 }
 
 export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
+  uid,
   todayStr,
   areas,
   tasks,
   events,
   onAddTaskToInbox,
+  onExecuteProposedAction,
   variant = 'page',
   externalDraft,
   onConsumeExternalDraft,
@@ -175,6 +188,7 @@ export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
     includePlannerContext,
     setIncludePlannerContext,
     isStreaming,
+    isCloudSynced,
     chatError,
     setActiveThreadId,
     selectRole,
@@ -183,15 +197,29 @@ export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
     resetSystemInstruction,
     createNewThread,
     deleteThread,
+    updateProposedActionStatus,
     sendMessage,
     stopStreaming,
-  } = useGeminiChat({ todayStr, areas, tasks, events });
+  } = useGeminiChat({ uid, todayStr, areas, tasks, events });
 
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [systemPromptOpen, setSystemPromptOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [savedTaskMsgId, setSavedTaskMsgId] = useState<string | null>(null);
+  const [applyingActionId, setApplyingActionId] = useState<string | null>(null);
+  const [actionErrorById, setActionErrorById] = useState<Record<string, string>>(
+    {}
+  );
+
+  const areasById = useMemo(
+    () => new Map(areas.map((a) => [a.id, a])),
+    [areas]
+  );
+  const tasksById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
 
   const scrollAnchorRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -253,6 +281,35 @@ export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
     await onAddTaskToInbox(title);
     setSavedTaskMsgId(msg.id);
     window.setTimeout(() => setSavedTaskMsgId(null), 1800);
+  };
+
+  const handleApplyAction = async (
+    messageId: string,
+    action: ProposedPlannerAction
+  ) => {
+    if (!onExecuteProposedAction || applyingActionId) return;
+    setApplyingActionId(action.id);
+    setActionErrorById((prev) => {
+      const next = { ...prev };
+      delete next[action.id];
+      return next;
+    });
+    try {
+      await onExecuteProposedAction(action);
+      updateProposedActionStatus(messageId, action.id, 'applied');
+    } catch (err) {
+      setActionErrorById((prev) => ({
+        ...prev,
+        [action.id]:
+          err instanceof Error ? err.message : 'Unable to apply this change.',
+      }));
+    } finally {
+      setApplyingActionId(null);
+    }
+  };
+
+  const handleDismissAction = (messageId: string, actionId: string) => {
+    updateProposedActionStatus(messageId, actionId, 'dismissed');
   };
 
   const isDrawer = variant === 'drawer';
@@ -425,7 +482,13 @@ export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
 
         {/* Collapsible Saved Threads Picker */}
         {historyDrawerOpen && (
-          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1 max-h-52 overflow-y-auto">
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1 max-h-56 overflow-y-auto">
+            {isCloudSynced && (
+              <div className="px-3 pb-1 flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>Synced across your devices</span>
+              </div>
+            )}
             {threads.map((thread) => {
               const isCurrent = thread.id === activeThread.id;
               const roleLabel =
@@ -554,6 +617,209 @@ export const GeminiChatPanel: React.FC<GeminiChatPanelProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* One-Tap Action Proposal Cards */}
+                  {!isUser &&
+                    msg.proposedActions &&
+                    msg.proposedActions.length > 0 && (
+                      <div className="mt-2.5 w-full max-w-[92%] sm:max-w-[84%] space-y-2">
+                        {msg.proposedActions.map((action) => {
+                          const isPending = action.status === 'pending';
+                          const isApplied = action.status === 'applied';
+                          const isDismissed = action.status === 'dismissed';
+                          const isBusy = applyingActionId === action.id;
+                          const actionErr = actionErrorById[action.id];
+
+                          const ActionIcon =
+                            action.type === 'create_tasks'
+                              ? ListPlus
+                              : action.type === 'reschedule_tasks'
+                              ? CalendarClock
+                              : action.type === 'assign_area'
+                              ? FolderInput
+                              : Archive;
+
+                          const typeHeading =
+                            action.type === 'create_tasks'
+                              ? 'Proposed new tasks'
+                              : action.type === 'reschedule_tasks'
+                              ? 'Proposed reschedule'
+                              : action.type === 'assign_area'
+                              ? 'Proposed area update'
+                              : 'Proposed defer to Someday';
+
+                          const targetArea = action.payload.areaId
+                            ? areasById.get(action.payload.areaId)
+                            : null;
+
+                          return (
+                            <div
+                              key={action.id}
+                              className={`rounded-2xl border p-3.5 space-y-2.5 transition-colors ${
+                                isApplied
+                                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20'
+                                  : isDismissed
+                                  ? 'border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 opacity-65'
+                                  : 'border-sky-200/90 dark:border-sky-900/60 bg-white dark:bg-slate-900 shadow-2xs'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <ActionIcon className="w-4 h-4 mt-0.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                                  <div className="min-w-0">
+                                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                      {typeHeading}
+                                    </div>
+                                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                                      {action.summary}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Preview details */}
+                              {action.type === 'create_tasks' &&
+                                action.payload.tasks &&
+                                action.payload.tasks.length > 0 && (
+                                  <ul className="space-y-1.5 pl-1 text-xs text-slate-700 dark:text-slate-300">
+                                    {action.payload.tasks.map((t, idx) => {
+                                      const areaObj = t.areaId
+                                        ? areasById.get(t.areaId)
+                                        : null;
+                                      const metaParts: string[] = [];
+                                      if (areaObj) metaParts.push(areaObj.name);
+                                      if (t.dueDate) {
+                                        metaParts.push(
+                                          formatReadableDate(
+                                            t.dueDate,
+                                            todayStr
+                                          )
+                                        );
+                                      }
+                                      if (t.dueTime) metaParts.push(t.dueTime);
+                                      if (t.priority && t.priority !== 'none') {
+                                        metaParts.push(`${t.priority} priority`);
+                                      }
+                                      return (
+                                        <li
+                                          key={`${action.id}-t-${idx}`}
+                                          className="flex items-start gap-2"
+                                        >
+                                          <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-sky-500 shrink-0" />
+                                          <div className="min-w-0">
+                                            <div className="font-medium text-slate-900 dark:text-slate-100">
+                                              {t.title}
+                                            </div>
+                                            {metaParts.length > 0 && (
+                                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                                {metaParts.join(' · ')}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+
+                              {action.type !== 'create_tasks' &&
+                                action.payload.taskIds &&
+                                action.payload.taskIds.length > 0 && (
+                                  <div className="space-y-1 pl-1 text-xs text-slate-600 dark:text-slate-300">
+                                    {action.type === 'reschedule_tasks' && (
+                                      <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                                        Target date:{' '}
+                                        {action.payload.dueDate
+                                          ? formatReadableDate(
+                                              action.payload.dueDate,
+                                              todayStr
+                                            )
+                                          : 'Clear due date'}
+                                      </div>
+                                    )}
+                                    {action.type === 'assign_area' && (
+                                      <div className="text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                                        Target area:{' '}
+                                        {targetArea ? targetArea.name : 'Inbox'}
+                                      </div>
+                                    )}
+                                    <ul className="space-y-1">
+                                      {action.payload.taskIds.map((tid) => {
+                                        const matched = tasksById.get(tid);
+                                        return (
+                                          <li
+                                            key={tid}
+                                            className="flex items-center gap-2 truncate"
+                                          >
+                                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+                                            <span className="truncate">
+                                              {matched
+                                                ? matched.title
+                                                : 'Task (no longer active)'}
+                                            </span>
+                                          </li>
+                                        );
+                                      })}
+                                    </ul>
+                                  </div>
+                                )}
+
+                              {actionErr && (
+                                <p className="text-xs text-rose-600 dark:text-rose-400">
+                                  {actionErr}
+                                </p>
+                              )}
+
+                              {isPending && onExecuteProposedAction && (
+                                <div className="flex items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleApplyAction(msg.id, action)
+                                    }
+                                    className="min-h-[44px] sm:min-h-[36px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Check className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>
+                                      {isBusy ? 'Applying...' : 'Apply'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      handleDismissAction(msg.id, action.id)
+                                    }
+                                    className="min-h-[44px] sm:min-h-[36px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>Dismiss</span>
+                                  </button>
+                                </div>
+                              )}
+
+                              {isApplied && (
+                                <div className="text-xs font-medium text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Applied to your planner</span>
+                                </div>
+                              )}
+
+                              {isDismissed && (
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
+                                  Dismissed
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
                   {!isUser && msg.text && !isStreaming && (
                     <div className="mt-1 flex items-center gap-1">

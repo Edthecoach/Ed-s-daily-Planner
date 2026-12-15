@@ -1642,6 +1642,57 @@
         "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "itemType", "originalId", "title", "areaId", "payloadJson", "deletedAt", "expiresAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Cross-device synced Gemini assistant conversation thread with bounded message history and role/model preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "roleId": { "type": "string", "enum": ["daily-planner", "deep-strategist", "interactive-coach", "quick-capture"] },
+        "model": { "type": "string", "enum": ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite"] },
+        "customSystemInstruction": { "type": "string", "maxLength": 2500 },
+        "messages": { "type": "array", "description": "Ordered chat turns (max 60 messages per thread)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "roleId", "model", "customSystemInstruction", "messages", "createdAt", "updatedAt"]
+    },
+    "FocusSession": {
+      "title": "FocusSession",
+      "description": "Completed Pomodoro focus interval logged for cross-device daily totals and Weekly Review insights.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "durationMinutes": { "type": "number" },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "taskTitle": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "durationMinutes", "taskId", "taskTitle", "createdAt"]
+    },
+    "DailyCheckin": {
+      "title": "DailyCheckin",
+      "description": "Evening Shutdown Ritual check-in capturing daily wins, gratitude, tomorrow's Top 3 task IDs, and summary counts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "wins": { "type": "string", "maxLength": 2000 },
+        "gratitude": { "type": "string", "maxLength": 2000 },
+        "tomorrowTop3TaskIds": { "type": "array", "description": "Up to 3 task IDs starred for tomorrow." },
+        "sweptCount": { "type": "number" },
+        "completedTodayCount": { "type": "number" },
+        "focusedMinutesToday": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "date", "wins", "gratitude", "tomorrowTop3TaskIds", "sweptCount", "completedTodayCount", "focusedMinutesToday", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1830,6 +1881,18 @@
     "/trash/{trashId}": {
       "schema": { "$ref": "#/entities/TrashItem" },
       "description": "30-day soft-delete recovery trash for tasks, projects, and notes owned by the user."
+    },
+    "/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Cross-device synced Gemini assistant chat threads strictly scoped to the owning user."
+    },
+    "/focusSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/FocusSession" },
+      "description": "Completed Pomodoro focus sessions strictly scoped to the owning user."
+    },
+    "/dailyCheckins/{checkinId}": {
+      "schema": { "$ref": "#/entities/DailyCheckin" },
+      "description": "Evening Shutdown Ritual check-in entries strictly scoped to the owning user."
     }
   }
 }

@@ -153,6 +153,311 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   throw lastError;
 }
 
+export type ProposedPlannerActionType =
+  | 'create_tasks'
+  | 'reschedule_tasks'
+  | 'assign_area'
+  | 'move_to_someday';
+
+export interface ProposedCreateTaskItem {
+  title: string;
+  areaId?: string | null;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  priority?: 'none' | 'low' | 'medium' | 'high';
+  notes?: string;
+}
+
+export interface ServerProposedPlannerAction {
+  id: string;
+  type: ProposedPlannerActionType;
+  summary: string;
+  status: 'pending';
+  payload: {
+    tasks?: ProposedCreateTaskItem[];
+    taskIds?: string[];
+    dueDate?: string | null;
+    areaId?: string | null;
+  };
+}
+
+const PLANNER_ACTION_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'propose_create_tasks',
+    description:
+      'Propose one or more new tasks for the user to approve and add to their Cadence planner. Use when the user asks to create tasks, break a goal/project into steps, capture action items, or turn a brain dump into tasks.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description:
+            'Short plain-English summary of this proposal (e.g. "Add 3 prep tasks for Friday").',
+        },
+        tasks: {
+          type: 'array',
+          description: 'List of 1 to 10 concrete tasks to propose.',
+          items: {
+            type: 'object',
+            properties: {
+              title: {
+                type: 'string',
+                description: 'Clear, actionable task title (under 140 characters).',
+              },
+              areaId: {
+                type: 'string',
+                description:
+                  'Optional exact areaId from the planner context snapshot (omit if Inbox/unassigned).',
+              },
+              dueDate: {
+                type: 'string',
+                description: 'Optional YYYY-MM-DD due date.',
+              },
+              dueTime: {
+                type: 'string',
+                description: 'Optional 24-hour HH:MM time (e.g. "09:30", "14:00").',
+              },
+              priority: {
+                type: 'string',
+                enum: ['none', 'low', 'medium', 'high'],
+                description: 'Optional task priority.',
+              },
+              notes: {
+                type: 'string',
+                description: 'Optional short helpful context or checklist notes.',
+              },
+            },
+            required: ['title'],
+          },
+        },
+      },
+      required: ['summary', 'tasks'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'propose_reschedule_tasks',
+    description:
+      'Propose rescheduling one or more existing open tasks (by exact taskId from planner context) to a specific YYYY-MM-DD date, or clearing their due date.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description:
+            'Short plain-English summary (e.g. "Move 3 overdue tasks to tomorrow").',
+        },
+        taskIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Exact taskId values from the planner context snapshot.',
+        },
+        dueDate: {
+          type: 'string',
+          description:
+            'Target date in YYYY-MM-DD format, or empty string "" to clear the due date.',
+        },
+      },
+      required: ['summary', 'taskIds', 'dueDate'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'propose_assign_area',
+    description:
+      'Propose assigning one or more existing tasks (such as Inbox items) to a specific life area using exact taskIds and areaId from the planner context.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description:
+            'Short plain-English summary (e.g. "Assign 2 Inbox tasks to Home").',
+        },
+        taskIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Exact taskId values from the planner context snapshot.',
+        },
+        areaId: {
+          type: 'string',
+          description:
+            'Exact areaId from the planner context snapshot, or empty string "" for Inbox.',
+        },
+      },
+      required: ['summary', 'taskIds', 'areaId'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'propose_move_to_someday',
+    description:
+      'Propose deferring one or more existing tasks to the Someday list when the user is overloaded or wants to park lower-priority items.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: {
+          type: 'string',
+          description: 'Short plain-English summary (e.g. "Defer 2 tasks to Someday").',
+        },
+        taskIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Exact taskId values from the planner context snapshot.',
+        },
+      },
+      required: ['summary', 'taskIds'],
+    },
+  },
+];
+
+const YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const HHMM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const VALID_PRIORITIES = new Set(['none', 'low', 'medium', 'high']);
+
+function parseFunctionCallToProposedAction(
+  callId: string,
+  name: string,
+  rawArgs: unknown
+): ServerProposedPlannerAction | null {
+  let args: Record<string, unknown> = {};
+  if (typeof rawArgs === 'string') {
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === 'object') {
+        args = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  } else if (rawArgs && typeof rawArgs === 'object') {
+    args = rawArgs as Record<string, unknown>;
+  }
+
+  const safeId = `act_${Date.now().toString(36)}_${(callId || Math.random().toString(36).slice(2, 7)).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24)}`;
+  const rawSummary =
+    typeof args.summary === 'string' && args.summary.trim()
+      ? args.summary.trim().slice(0, 220)
+      : '';
+
+  if (name === 'propose_create_tasks') {
+    const rawTasks = Array.isArray(args.tasks) ? args.tasks : [];
+    const tasks: ProposedCreateTaskItem[] = [];
+    for (const item of rawTasks.slice(0, 10)) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const title = typeof rec.title === 'string' ? rec.title.trim().slice(0, 200) : '';
+      if (!title) continue;
+      const dueDate =
+        typeof rec.dueDate === 'string' && YMD_REGEX.test(rec.dueDate.trim())
+          ? rec.dueDate.trim()
+          : null;
+      const dueTime =
+        typeof rec.dueTime === 'string' && HHMM_REGEX.test(rec.dueTime.trim())
+          ? rec.dueTime.trim()
+          : null;
+      const areaId =
+        typeof rec.areaId === 'string' && rec.areaId.trim().length > 0
+          ? rec.areaId.trim().slice(0, 100)
+          : null;
+      const priority =
+        typeof rec.priority === 'string' && VALID_PRIORITIES.has(rec.priority)
+          ? (rec.priority as 'none' | 'low' | 'medium' | 'high')
+          : 'none';
+      const notes =
+        typeof rec.notes === 'string' && rec.notes.trim().length > 0
+          ? rec.notes.trim().slice(0, 1000)
+          : undefined;
+      tasks.push({ title, areaId, dueDate, dueTime, priority, notes });
+    }
+    if (tasks.length === 0) return null;
+    return {
+      id: safeId,
+      type: 'create_tasks',
+      summary:
+        rawSummary ||
+        `Create ${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}`,
+      status: 'pending',
+      payload: { tasks },
+    };
+  }
+
+  if (name === 'propose_reschedule_tasks') {
+    const taskIds = Array.isArray(args.taskIds)
+      ? Array.from(
+          new Set(
+            args.taskIds
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 128))
+          )
+        ).slice(0, 20)
+      : [];
+    if (taskIds.length === 0) return null;
+    const rawDue = typeof args.dueDate === 'string' ? args.dueDate.trim() : '';
+    const dueDate = rawDue && YMD_REGEX.test(rawDue) ? rawDue : null;
+    return {
+      id: safeId,
+      type: 'reschedule_tasks',
+      summary:
+        rawSummary ||
+        (dueDate
+          ? `Reschedule ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'} to ${dueDate}`
+          : `Clear due date for ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'}`),
+      status: 'pending',
+      payload: { taskIds, dueDate },
+    };
+  }
+
+  if (name === 'propose_assign_area') {
+    const taskIds = Array.isArray(args.taskIds)
+      ? Array.from(
+          new Set(
+            args.taskIds
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 128))
+          )
+        ).slice(0, 20)
+      : [];
+    if (taskIds.length === 0) return null;
+    const rawArea = typeof args.areaId === 'string' ? args.areaId.trim() : '';
+    const areaId = rawArea.length > 0 ? rawArea.slice(0, 128) : null;
+    return {
+      id: safeId,
+      type: 'assign_area',
+      summary:
+        rawSummary ||
+        `Assign ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'}`,
+      status: 'pending',
+      payload: { taskIds, areaId },
+    };
+  }
+
+  if (name === 'propose_move_to_someday') {
+    const taskIds = Array.isArray(args.taskIds)
+      ? Array.from(
+          new Set(
+            args.taskIds
+              .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              .map((x) => x.trim().slice(0, 128))
+          )
+        ).slice(0, 20)
+      : [];
+    if (taskIds.length === 0) return null;
+    return {
+      id: safeId,
+      type: 'move_to_someday',
+      summary:
+        rawSummary ||
+        `Defer ${taskIds.length} ${taskIds.length === 1 ? 'task' : 'tasks'} to Someday`,
+      status: 'pending',
+      payload: { taskIds },
+    };
+  }
+
+  return null;
+}
+
 export function buildSystemInstruction(
   roleId: AssistantRoleId,
   plannerContext?: string,
@@ -163,11 +468,13 @@ export function buildSystemInstruction(
     trimmedCustom ||
     ROLE_SYSTEM_INSTRUCTIONS[roleId] ||
     ROLE_SYSTEM_INSTRUCTIONS['interactive-coach'];
-  const trimmedContext = (plannerContext ?? '').trim().slice(0, 6000);
+  const trimmedContext = (plannerContext ?? '').trim().slice(0, 7500);
+  const actionGuidance =
+    '\n\nActionable Proposals: You have planner proposal tools (propose_create_tasks, propose_reschedule_tasks, propose_assign_area, propose_move_to_someday). Calling these tools NEVER mutates the planner automatically—it renders a one-tap Approve/Dismiss confirmation card for the user. Whenever the user asks you to add tasks, break down a goal into tasks, triage their Inbox, reschedule overdue work, or defer tasks to Someday, call the appropriate proposal tool(s) using the exact taskId and areaId values shown in the planner context snapshot (never invent IDs) AND also provide a brief, friendly text explanation.';
   if (!trimmedContext) {
-    return base;
+    return `${base}${actionGuidance}`;
   }
-  return `${base}\n\nHere is a live snapshot of the user's current Cadence planner context (date, areas, today's tasks, and calendar summary). Use it to personalize your answers when relevant, and never invent tasks or events that aren't listed:\n${trimmedContext}`;
+  return `${base}${actionGuidance}\n\nHere is a live snapshot of the user's current Cadence planner context (date, areas with areaId, open tasks with taskId, and calendar summary). Use it to personalize your answers when relevant, and never invent tasks, events, or IDs that aren't listed:\n${trimmedContext}`;
 }
 
 export async function streamGeminiChat(params: {
@@ -178,7 +485,8 @@ export async function streamGeminiChat(params: {
   plannerContext?: string;
   customSystemInstruction?: string;
   onChunk: (text: string) => void;
-}): Promise<string> {
+  onProposedActions?: (actions: ServerProposedPlannerAction[]) => void;
+}): Promise<{ text: string; proposedActions: ServerProposedPlannerAction[] }> {
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY is missing.');
   }
@@ -220,13 +528,30 @@ export async function streamGeminiChat(params: {
       model: params.model,
       input: inputSteps,
       system_instruction: systemInstruction,
+      tools: PLANNER_ACTION_TOOLS,
       stream: true,
       store: false,
     })
   );
 
   let fullText = '';
+  const collectedCalls = new Map<string, { id: string; name: string; arguments: unknown }>();
+
+  const registerCallStep = (step: unknown) => {
+    if (!step || typeof step !== 'object') return;
+    const s = step as Record<string, unknown>;
+    if (s.type !== 'function_call') return;
+    const name = typeof s.name === 'string' ? s.name : '';
+    if (!name) return;
+    const id =
+      typeof s.id === 'string' && s.id.trim()
+        ? s.id
+        : `${name}_${collectedCalls.size}`;
+    collectedCalls.set(id, { id, name, arguments: s.arguments });
+  };
+
   for await (const event of stream) {
+    const ev = event as unknown as Record<string, unknown>;
     if (
       event.event_type === 'step.delta' &&
       event.delta.type === 'text' &&
@@ -234,10 +559,43 @@ export async function streamGeminiChat(params: {
     ) {
       fullText += event.delta.text;
       params.onChunk(event.delta.text);
+    } else if (event.event_type === 'step.start' || event.event_type === 'step.stop') {
+      registerCallStep(ev.step);
+    } else if (event.event_type === 'interaction.completed') {
+      const interaction = ev.interaction as Record<string, unknown> | undefined;
+      if (interaction && Array.isArray(interaction.steps)) {
+        for (const step of interaction.steps) {
+          registerCallStep(step);
+        }
+      }
     }
   }
 
-  return fullText;
+  const proposedActions: ServerProposedPlannerAction[] = [];
+  for (const call of collectedCalls.values()) {
+    const parsed = parseFunctionCallToProposedAction(
+      call.id,
+      call.name,
+      call.arguments
+    );
+    if (parsed) {
+      proposedActions.push(parsed);
+    }
+  }
+
+  if (proposedActions.length > 0) {
+    if (!fullText.trim()) {
+      const fallbackText =
+        proposedActions.length === 1
+          ? `I prepared a suggested planner update below: **${proposedActions[0].summary}**. Tap **Apply** to confirm or **Dismiss** to skip.`
+          : `I prepared ${proposedActions.length} suggested planner updates below. Review each card and tap **Apply** to confirm.`;
+      fullText = fallbackText;
+      params.onChunk(fallbackText);
+    }
+    params.onProposedActions?.(proposedActions);
+  }
+
+  return { text: fullText, proposedActions };
 }
 
 const ALLOWED_AUDIO_MIME_PREFIXES = ['audio/', 'video/webm', 'video/mp4'];

@@ -2202,5 +2202,142 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(trashId) && existing().ownerId == request.auth.uid;
     }
+
+    // 32. Synced Assistant Chat Threads Collection (strictly owner-only)
+    function isValidChatThread(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'roleId', 'model',
+          'customSystemInstruction', 'messages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'roleId', 'model',
+          'customSystemInstruction', 'messages', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.roleId is string && data.roleId.size() <= 32
+        && data.roleId in ['daily-planner', 'deep-strategist', 'interactive-coach', 'quick-capture']
+        && data.model is string && data.model.size() <= 32
+        && data.model in ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-3.5-flash-lite']
+        && (data.customSystemInstruction == null || (data.customSystemInstruction is string && data.customSystemInstruction.size() <= 2500))
+        && data.messages is list && data.messages.size() <= 60
+        && (data.messages.size() == 0 || data.messages[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /chatThreads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(threadId)
+        && isValidChatThread(incoming())
+        && incoming().id == threadId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidChatThread(incoming())
+        && isValidId(threadId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'roleId', 'model', 'customSystemInstruction', 'messages', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(threadId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 33. Pomodoro Focus Sessions Collection (strictly owner-only)
+    function isValidFocusSession(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'date', 'durationMinutes', 'taskId', 'taskTitle', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'date', 'durationMinutes', 'taskId', 'taskTitle', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidDateYMD(data.date)
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180
+        && (data.taskId == null || isValidId(data.taskId))
+        && data.taskTitle is string && data.taskTitle.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    match /focusSessions/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(sessionId)
+        && isValidFocusSession(incoming())
+        && incoming().id == sessionId
+        && incoming().createdAt == request.time;
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // 34. Daily Evening Shutdown Check-ins Collection (strictly owner-only)
+    function isValidDailyCheckin(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'date', 'wins', 'gratitude',
+          'tomorrowTop3TaskIds', 'sweptCount', 'completedTodayCount',
+          'focusedMinutesToday', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'date', 'wins', 'gratitude',
+          'tomorrowTop3TaskIds', 'sweptCount', 'completedTodayCount',
+          'focusedMinutesToday', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidDateYMD(data.date)
+        && data.wins is string && data.wins.size() <= 2000
+        && data.gratitude is string && data.gratitude.size() <= 2000
+        && data.tomorrowTop3TaskIds is list && data.tomorrowTop3TaskIds.size() <= 3
+        && (data.tomorrowTop3TaskIds.size() == 0 || isValidId(data.tomorrowTop3TaskIds[0]))
+        && data.sweptCount is int && data.sweptCount >= 0 && data.sweptCount <= 500
+        && data.completedTodayCount is int && data.completedTodayCount >= 0 && data.completedTodayCount <= 500
+        && data.focusedMinutesToday is int && data.focusedMinutesToday >= 0 && data.focusedMinutesToday <= 1440
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /dailyCheckins/{checkinId} {
+      allow get: if isSignedIn() && isValidId(checkinId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(checkinId)
+        && isValidDailyCheckin(incoming())
+        && incoming().id == checkinId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidDailyCheckin(incoming())
+        && isValidId(checkinId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().date == existing().date
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'wins', 'gratitude', 'tomorrowTop3TaskIds', 'sweptCount',
+          'completedTodayCount', 'focusedMinutesToday', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(checkinId) && existing().ownerId == request.auth.uid;
+    }
   }
 }

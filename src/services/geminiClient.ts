@@ -26,12 +26,41 @@ export interface AssistantRoleOption {
   starterPrompts: string[];
 }
 
+export type ProposedPlannerActionType =
+  | 'create_tasks'
+  | 'reschedule_tasks'
+  | 'assign_area'
+  | 'move_to_someday';
+
+export interface ProposedCreateTaskItem {
+  title: string;
+  areaId?: string | null;
+  dueDate?: string | null;
+  dueTime?: string | null;
+  priority?: 'none' | 'low' | 'medium' | 'high';
+  notes?: string;
+}
+
+export interface ProposedPlannerAction {
+  id: string;
+  type: ProposedPlannerActionType;
+  summary: string;
+  status: 'pending' | 'applied' | 'dismissed';
+  payload: {
+    tasks?: ProposedCreateTaskItem[];
+    taskIds?: string[];
+    dueDate?: string | null;
+    areaId?: string | null;
+  };
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
   model?: GeminiChatModelId;
   createdAt: number;
+  proposedActions?: ProposedPlannerAction[];
 }
 
 export interface ChatThread {
@@ -135,7 +164,8 @@ export async function streamAssistantChat(params: {
   customSystemInstruction?: string;
   signal?: AbortSignal;
   onChunk: (chunkText: string) => void;
-}): Promise<string> {
+  onProposedActions?: (actions: ProposedPlannerAction[]) => void;
+}): Promise<{ text: string; proposedActions: ProposedPlannerAction[] }> {
   const response = await fetch('/api/gemini/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -169,6 +199,7 @@ export async function streamAssistantChat(params: {
   const decoder = new TextDecoder();
   let buffer = '';
   let fullText = '';
+  const allActions: ProposedPlannerAction[] = [];
 
   while (true) {
     const { done, value } = await reader.read();
@@ -187,6 +218,7 @@ export async function streamAssistantChat(params: {
       if (!jsonStr) continue;
       const parsed = JSON.parse(jsonStr) as {
         text?: string;
+        proposedActions?: ProposedPlannerAction[];
         done?: boolean;
         error?: string;
       };
@@ -197,10 +229,14 @@ export async function streamAssistantChat(params: {
         fullText += parsed.text;
         params.onChunk(parsed.text);
       }
+      if (Array.isArray(parsed.proposedActions) && parsed.proposedActions.length > 0) {
+        allActions.push(...parsed.proposedActions);
+        params.onProposedActions?.(parsed.proposedActions);
+      }
     }
   }
 
-  return fullText;
+  return { text: fullText, proposedActions: allActions };
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {

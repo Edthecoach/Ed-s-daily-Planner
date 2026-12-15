@@ -1207,7 +1207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Google Calendar (Read-Only)
+                Google Calendar (Sync &amp; Time-Blocking)
               </h2>
               {calendarSettings.connected ? (
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -1219,7 +1219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               ) : (
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Sync read-only events into your Today, Upcoming, and Area views.
+                  Sync events into Today and Upcoming, and block focus time for tasks directly onto your calendar.
                 </p>
               )}
             </div>

@@ -4,25 +4,30 @@ import { Area, Task } from '../types/planner';
 import { CalendarEvent } from '../types/calendar';
 import { AudioTranscribePanel } from './AudioTranscribePanel';
 import { GeminiChatPanel } from './GeminiChatPanel';
+import { ProposedPlannerAction } from '../services/geminiClient';
 
 export type AssistantTabId = 'chat' | 'transcribe';
 
 interface AssistantViewProps {
+  uid?: string | null;
   initialTab?: AssistantTabId;
   todayStr: string;
   areas: Area[];
   tasks: Task[];
   events: CalendarEvent[];
   onAddTaskToInbox: (title: string) => Promise<void>;
+  onExecuteProposedAction?: (action: ProposedPlannerAction) => Promise<void>;
 }
 
 export const AssistantView: React.FC<AssistantViewProps> = ({
+  uid,
   initialTab = 'chat',
   todayStr,
   areas,
   tasks,
   events,
   onAddTaskToInbox,
+  onExecuteProposedAction,
 }) => {
   const [activeTab, setActiveTab] = useState<AssistantTabId>(initialTab);
   const [pendingTranscriptDraft, setPendingTranscriptDraft] = useState<
@@ -92,11 +97,13 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
         />
       ) : (
         <GeminiChatPanel
+          uid={uid}
           todayStr={todayStr}
           areas={areas}
           tasks={tasks}
           events={events}
           onAddTaskToInbox={onAddTaskToInbox}
+          onExecuteProposedAction={onExecuteProposedAction}
           variant="page"
           externalDraft={pendingTranscriptDraft}
           onConsumeExternalDraft={() => setPendingTranscriptDraft(null)}

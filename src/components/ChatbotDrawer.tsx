@@ -3,8 +3,10 @@ import { Maximize2, MessageSquare, X } from 'lucide-react';
 import { Area, Task } from '../types/planner';
 import { CalendarEvent } from '../types/calendar';
 import { GeminiChatPanel } from './GeminiChatPanel';
+import { ProposedPlannerAction } from '../services/geminiClient';
 
 interface ChatbotDrawerProps {
+  uid?: string | null;
   open: boolean;
   onClose: () => void;
   onExpandToFullView: () => void;
@@ -13,9 +15,11 @@ interface ChatbotDrawerProps {
   tasks: Task[];
   events: CalendarEvent[];
   onAddTaskToInbox: (title: string) => Promise<void>;
+  onExecuteProposedAction?: (action: ProposedPlannerAction) => Promise<void>;
 }
 
 export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
+  uid,
   open,
   onClose,
   onExpandToFullView,
@@ -24,6 +28,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
   tasks,
   events,
   onAddTaskToInbox,
+  onExecuteProposedAction,
 }) => {
   useEffect(() => {
     if (!open) return;
@@ -91,11 +96,13 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 
         {/* Shared Multi-Turn Chat Panel */}
         <GeminiChatPanel
+          uid={uid}
           todayStr={todayStr}
           areas={areas}
           tasks={tasks}
           events={events}
           onAddTaskToInbox={onAddTaskToInbox}
+          onExecuteProposedAction={onExecuteProposedAction}
           variant="drawer"
         />
       </div>

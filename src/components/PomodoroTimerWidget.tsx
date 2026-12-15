@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Task } from '../types/planner';
+import { FocusSessionRecord } from '../services/productivitySyncRepository';
 
 export type PomodoroPhase = 'focus' | 'shortBreak' | 'longBreak';
 
@@ -246,6 +247,12 @@ function playCompletionChime(completedPhase: PomodoroPhase): void {
 interface PomodoroTimerWidgetProps {
   todayStr: string;
   focusCandidateTasks: Task[];
+  todayCloudSessions?: FocusSessionRecord[];
+  onCompleteFocusSession?: (info: {
+    durationMinutes: number;
+    taskId: string | null;
+    taskTitle: string;
+  }) => Promise<void> | void;
   onToggleTaskStatus: (task: Task) => void;
   onSelectTask: (task: Task) => void;
 }
@@ -253,6 +260,8 @@ interface PomodoroTimerWidgetProps {
 export const PomodoroTimerWidget: React.FC<PomodoroTimerWidgetProps> = ({
   todayStr,
   focusCandidateTasks,
+  todayCloudSessions,
+  onCompleteFocusSession,
   onToggleTaskStatus,
   onSelectTask,
 }) => {
@@ -265,6 +274,13 @@ export const PomodoroTimerWidget: React.FC<PomodoroTimerWidgetProps> = ({
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const timerRef = useRef(timer);
+  timerRef.current = timer;
+  const onCompleteFocusSessionRef = useRef(onCompleteFocusSession);
+  onCompleteFocusSessionRef.current = onCompleteFocusSession;
+  const focusCandidateTasksRef = useRef(focusCandidateTasks);
+  focusCandidateTasksRef.current = focusCandidateTasks;
+  const lastNaturalCompletionMsRef = useRef(0);
 
   // Reset daily counters smoothly if the calendar day rolls over
   useEffect(() => {
@@ -320,60 +336,84 @@ export const PomodoroTimerWidget: React.FC<PomodoroTimerWidgetProps> = ({
 
   const completeCurrentPhase = useCallback(
     (source: 'natural' | 'skip') => {
+      const nowMs = Date.now();
+      if (
+        source === 'natural' &&
+        nowMs - lastNaturalCompletionMsRef.current < 1500
+      ) {
+        return;
+      }
+      if (source === 'natural') {
+        lastNaturalCompletionMsRef.current = nowMs;
+      }
+
       const cfg = settingsRef.current;
-      setTimer((prev) => {
-        const finishedPhase = prev.phase;
-        let nextPhase: PomodoroPhase = 'focus';
-        let nextCycleCount = prev.cycleCount;
-        let nextCompleted = prev.completedSessionsToday;
-        let nextFocusedMinutes = prev.focusedMinutesToday;
+      const prev = timerRef.current;
+      const finishedPhase = prev.phase;
 
-        if (finishedPhase === 'focus') {
-          if (source === 'natural') {
-            nextCompleted += 1;
-            nextFocusedMinutes += cfg.focusMinutes;
-          }
-          const reachedLongBreak =
-            prev.cycleCount + 1 >= cfg.sessionsBeforeLongBreak;
-          nextPhase = reachedLongBreak ? 'longBreak' : 'shortBreak';
-          nextCycleCount = reachedLongBreak ? 0 : prev.cycleCount + 1;
-        } else {
-          nextPhase = 'focus';
-        }
+      if (source === 'natural' && finishedPhase === 'focus') {
+        const linkedTask = prev.activeTaskId
+          ? focusCandidateTasksRef.current.find(
+              (t) => t.id === prev.activeTaskId
+            ) ?? null
+          : null;
+        void onCompleteFocusSessionRef.current?.({
+          durationMinutes: cfg.focusMinutes,
+          taskId: linkedTask?.id ?? null,
+          taskTitle: linkedTask?.title ?? '',
+        });
+      }
 
-        const nextDurationSec = getPhaseDurationSeconds(nextPhase, cfg);
-        const shouldAutoStart =
-          source === 'natural' &&
-          (nextPhase === 'focus' ? cfg.autoStartFocus : cfg.autoStartBreaks);
+      let nextPhase: PomodoroPhase = 'focus';
+      let nextCycleCount = prev.cycleCount;
+      let nextCompleted = prev.completedSessionsToday;
+      let nextFocusedMinutes = prev.focusedMinutesToday;
 
+      if (finishedPhase === 'focus') {
         if (source === 'natural') {
-          if (cfg.soundEnabled) {
-            playCompletionChime(finishedPhase);
-          }
-          if (finishedPhase === 'focus') {
-            setCompletionBanner(
-              nextPhase === 'longBreak'
-                ? `Focus complete — time for a ${cfg.longBreakMinutes}m long break.`
-                : `Focus complete — take a ${cfg.shortBreakMinutes}m short break.`
-            );
-          } else {
-            setCompletionBanner('Break finished — ready for your next focus session.');
-          }
-        } else {
-          setCompletionBanner(null);
+          nextCompleted += 1;
+          nextFocusedMinutes += cfg.focusMinutes;
         }
+        const reachedLongBreak =
+          prev.cycleCount + 1 >= cfg.sessionsBeforeLongBreak;
+        nextPhase = reachedLongBreak ? 'longBreak' : 'shortBreak';
+        nextCycleCount = reachedLongBreak ? 0 : prev.cycleCount + 1;
+      } else {
+        nextPhase = 'focus';
+      }
 
-        return {
-          ...prev,
-          phase: nextPhase,
-          isRunning: shouldAutoStart,
-          endAtMs: shouldAutoStart ? Date.now() + nextDurationSec * 1000 : null,
-          remainingSeconds: nextDurationSec,
-          cycleCount: nextCycleCount,
-          completedSessionsToday: nextCompleted,
-          focusedMinutesToday: nextFocusedMinutes,
-        };
-      });
+      const nextDurationSec = getPhaseDurationSeconds(nextPhase, cfg);
+      const shouldAutoStart =
+        source === 'natural' &&
+        (nextPhase === 'focus' ? cfg.autoStartFocus : cfg.autoStartBreaks);
+
+      if (source === 'natural') {
+        if (cfg.soundEnabled) {
+          playCompletionChime(finishedPhase);
+        }
+        if (finishedPhase === 'focus') {
+          setCompletionBanner(
+            nextPhase === 'longBreak'
+              ? `Focus complete — time for a ${cfg.longBreakMinutes}m long break.`
+              : `Focus complete — take a ${cfg.shortBreakMinutes}m short break.`
+          );
+        } else {
+          setCompletionBanner('Break finished — ready for your next focus session.');
+        }
+      } else {
+        setCompletionBanner(null);
+      }
+
+      setTimer((current) => ({
+        ...current,
+        phase: nextPhase,
+        isRunning: shouldAutoStart,
+        endAtMs: shouldAutoStart ? Date.now() + nextDurationSec * 1000 : null,
+        remainingSeconds: nextDurationSec,
+        cycleCount: nextCycleCount,
+        completedSessionsToday: nextCompleted,
+        focusedMinutesToday: nextFocusedMinutes,
+      }));
     },
     []
   );
@@ -579,6 +619,24 @@ export const PomodoroTimerWidget: React.FC<PomodoroTimerWidgetProps> = ({
 
   const formattedClock = formatTimerClock(timer.remainingSeconds);
 
+  const cloudSessionsCountToday = todayCloudSessions?.length ?? 0;
+  const cloudFocusedMinutesToday = useMemo(
+    () =>
+      (todayCloudSessions ?? []).reduce(
+        (sum, s) => sum + (s.durationMinutes || 0),
+        0
+      ),
+    [todayCloudSessions]
+  );
+  const displayedSessionsToday = Math.max(
+    timer.completedSessionsToday,
+    cloudSessionsCountToday
+  );
+  const displayedFocusedMinutesToday = Math.max(
+    timer.focusedMinutesToday,
+    cloudFocusedMinutesToday
+  );
+
   return (
     <section
       aria-label="Pomodoro focus timer"
@@ -599,9 +657,9 @@ export const PomodoroTimerWidget: React.FC<PomodoroTimerWidgetProps> = ({
               <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
                 {timer.collapsed
                   ? `${phaseMeta.shortLabel} · ${formattedClock}`
-                  : `${timer.completedSessionsToday} ${
-                      timer.completedSessionsToday === 1 ? 'session' : 'sessions'
-                    } today · ${timer.focusedMinutesToday}m focused`}
+                  : `${displayedSessionsToday} ${
+                      displayedSessionsToday === 1 ? 'session' : 'sessions'
+                    } today · ${displayedFocusedMinutesToday}m focused`}
               </span>
             </div>
           </div>

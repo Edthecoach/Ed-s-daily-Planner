@@ -5,6 +5,7 @@ import {
   Repeat,
   Star,
   CalendarClock,
+  CalendarPlus,
   X,
 } from 'lucide-react';
 import { Area, Task } from '../types/planner';
@@ -39,6 +40,7 @@ interface TaskRowItemProps {
   onSelectTask: (task: Task) => void;
   onQuickAssign?: (taskId: string, areaId: string | null, dueDate: string | null) => void;
   onToggleStar?: (task: Task) => void;
+  onBlockTimeOnCalendar?: (task: Task) => void;
 }
 
 export const TaskRowItem: React.FC<TaskRowItemProps> = ({
@@ -61,6 +63,7 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
   onSelectTask,
   onQuickAssign,
   onToggleStar,
+  onBlockTimeOnCalendar,
 }) => {
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [customDateOpen, setCustomDateOpen] = useState(false);
@@ -510,6 +513,20 @@ export const TaskRowItem: React.FC<TaskRowItemProps> = ({
                   aria-label="Pick reschedule date"
                   className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
                 />
+              )}
+              {onBlockTimeOnCalendar && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRescheduleOpen(false);
+                    setCustomDateOpen(false);
+                    onBlockTimeOnCalendar(task);
+                  }}
+                  className="min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-sm sm:text-xs font-medium bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  Block time
+                </button>
               )}
             </div>
 

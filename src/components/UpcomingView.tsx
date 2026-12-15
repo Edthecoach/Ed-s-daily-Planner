@@ -53,6 +53,7 @@ interface UpcomingViewProps {
   ) => Promise<void>;
   onToggleStar: (task: Task) => void;
   onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
+  onBlockTimeOnCalendar?: (task: Task) => void;
 }
 
 export const UpcomingView: React.FC<UpcomingViewProps> = ({
@@ -77,6 +78,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onBatchUpdateTasks,
   onToggleStar,
   onMakeTaskFromEvent,
+  onBlockTimeOnCalendar,
 }) => {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(
@@ -443,6 +445,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         onSelectTask={onSelectTask}
                         onQuickAssign={onQuickAssign}
                         onToggleStar={onToggleStar}
+                        onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                       />
                     ))}
                   </div>

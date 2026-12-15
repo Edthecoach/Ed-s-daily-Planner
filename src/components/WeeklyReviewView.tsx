@@ -99,6 +99,10 @@ import {
   getUpcomingServingSchedule,
 } from '../church/churchStats';
 import { ReviewHistoryView } from './ReviewHistoryView';
+import {
+  DailyCheckinRecord,
+  FocusSessionRecord,
+} from '../services/productivitySyncRepository';
 
 interface WeeklyReviewViewProps {
   tasks: Task[];
@@ -120,6 +124,8 @@ interface WeeklyReviewViewProps {
   prayerRequests?: PrayerRequest[];
   serviceRoles?: ServiceRole[];
   devotionLogs?: DevotionLog[];
+  focusSessions?: FocusSessionRecord[];
+  dailyCheckins?: DailyCheckinRecord[];
   onQuickAddPrayer?: (areaId: string, title: string, category: PrayerCategory) => Promise<void>;
   coachingAttentionDays?: number;
   todayStr: string;
@@ -179,6 +185,8 @@ export const WeeklyReviewView: React.FC<WeeklyReviewViewProps> = ({
   prayerRequests = [],
   serviceRoles = [],
   devotionLogs = [],
+  focusSessions = [],
+  dailyCheckins = [],
   onQuickAddPrayer,
   coachingAttentionDays = DEFAULT_COACHING_ATTENTION_DAYS,
   todayStr,
@@ -732,6 +740,32 @@ export const WeeklyReviewView: React.FC<WeeklyReviewViewProps> = ({
     [reviews]
   );
 
+  const weekFocusSummary = useMemo(() => {
+    const inWeek = focusSessions.filter(
+      (s) =>
+        s.date >= selectedBounds.weekStart && s.date <= selectedBounds.weekEnd
+    );
+    const totalMinutes = inWeek.reduce(
+      (sum, s) => sum + (s.durationMinutes || 0),
+      0
+    );
+    const distinctDays = new Set(inWeek.map((s) => s.date)).size;
+    return {
+      sessionCount: inWeek.length,
+      totalMinutes,
+      distinctDays,
+    };
+  }, [focusSessions, selectedBounds.weekStart, selectedBounds.weekEnd]);
+
+  const weekEveningCheckins = useMemo(
+    () =>
+      dailyCheckins.filter(
+        (c) =>
+          c.date >= selectedBounds.weekStart && c.date <= selectedBounds.weekEnd
+      ),
+    [dailyCheckins, selectedBounds.weekStart, selectedBounds.weekEnd]
+  );
+
   const progressPercent = Math.round(
     ((currentStepIdx + 1) / STEP_META.length) * 100
   );
@@ -1005,6 +1039,53 @@ export const WeeklyReviewView: React.FC<WeeklyReviewViewProps> = ({
                     </ul>
                   )}
                 </div>
+
+                {/* Deep Focus & Evening Shutdown Summary */}
+                {(weekFocusSummary.sessionCount > 0 ||
+                  weekEveningCheckins.length > 0) && (
+                  <div className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Deep focus &amp; evening shutdowns
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {formatMinutesCompact(weekFocusSummary.totalMinutes)} focused ·{' '}
+                        {weekFocusSummary.sessionCount}{' '}
+                        {weekFocusSummary.sessionCount === 1
+                          ? 'session'
+                          : 'sessions'}
+                        {weekEveningCheckins.length > 0
+                          ? ` · ${weekEveningCheckins.length} ${
+                              weekEveningCheckins.length === 1
+                                ? 'shutdown'
+                                : 'shutdowns'
+                            }`
+                          : ''}
+                      </span>
+                    </div>
+
+                    {weekEveningCheckins.some((c) => c.wins.trim().length > 0) && (
+                      <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {weekEveningCheckins
+                          .filter((c) => c.wins.trim().length > 0)
+                          .slice(0, 7)
+                          .map((c) => (
+                            <li
+                              key={c.id}
+                              className="py-2 flex items-start justify-between gap-3 text-xs"
+                            >
+                              <span className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                                {c.wins}
+                              </span>
+                              <span className="text-slate-400 dark:text-slate-500 shrink-0 tabular-nums">
+                                {c.date}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

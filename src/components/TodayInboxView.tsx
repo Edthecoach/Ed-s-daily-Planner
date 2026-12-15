@@ -33,8 +33,13 @@ import {
   Heart,
   ExternalLink,
   Lock,
+  Moon,
+  X,
+  Repeat,
+  Flag,
+  Tag,
 } from 'lucide-react';
-import { Area, Task, UserSettings } from '../types/planner';
+import { Area, CreateTaskInput, Task, UserSettings } from '../types/planner';
 import {
   CalendarEvent,
   CalendarMapping,
@@ -113,6 +118,12 @@ import {
   getWeekdayFromYMD,
 } from '../utils/weeklyReviewStats';
 import { BatchTaskUpdatePatch } from '../services/plannerRepository';
+import {
+  DailyCheckinRecord,
+  FocusSessionRecord,
+} from '../services/productivitySyncRepository';
+import { parseNaturalLanguageTask } from '../utils/naturalLanguageTaskParser';
+import { describeRecurrence } from '../utils/recurrence';
 import { AreaIcon } from './AreaIcon';
 import { TaskRowItem } from './TaskRowItem';
 import { CalendarEventRow } from './CalendarEventRow';
@@ -187,6 +198,16 @@ interface TodayInboxViewProps {
   ) => Promise<void>;
   onToggleStar: (task: Task) => void;
   onNavigateArea: (areaId: string) => void;
+  todayFocusSessions?: FocusSessionRecord[];
+  todayCheckin?: DailyCheckinRecord | null;
+  onCompleteFocusSession?: (info: {
+    durationMinutes: number;
+    taskId: string | null;
+    taskTitle: string;
+  }) => Promise<void> | void;
+  onOpenEveningShutdown?: () => void;
+  onCreateSmartTask?: (input: CreateTaskInput) => Promise<void>;
+  onBlockTimeOnCalendar?: (task: Task) => void;
 }
 
 type TodayGroupingMode = 'area' | 'timeOfDay' | 'timeline';
@@ -285,8 +306,22 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   onBatchUpdateTasks,
   onToggleStar,
   onNavigateArea,
+  todayFocusSessions = [],
+  todayCheckin = null,
+  onCompleteFocusSession,
+  onOpenEveningShutdown,
+  onCreateSmartTask,
+  onBlockTimeOnCalendar,
 }) => {
   const [inboxDraft, setInboxDraft] = useState('');
+  const [dismissedInboxFields, setDismissedInboxFields] = useState<{
+    date?: boolean;
+    time?: boolean;
+    area?: boolean;
+    priority?: boolean;
+    recurrence?: boolean;
+  }>({});
+  const [eveningBannerDismissed, setEveningBannerDismissed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [groupingMode, setGroupingMode] = useState<TodayGroupingMode>('area');
   const [overdueCollapsed, setOverdueCollapsed] = useState(false);
@@ -780,14 +815,55 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
 
   const untimedTodayTasks = dueTodayTasks.filter((t) => !t.dueTime);
 
+  const parsedInboxTask = useMemo(
+    () => parseNaturalLanguageTask(inboxDraft, activeAreas, todayStr),
+    [inboxDraft, activeAreas, todayStr]
+  );
+
+  const effectiveInboxDate = dismissedInboxFields.date
+    ? null
+    : parsedInboxTask.dueDate;
+  const effectiveInboxTime = dismissedInboxFields.time
+    ? null
+    : parsedInboxTask.dueTime;
+  const effectiveInboxAreaId = dismissedInboxFields.area
+    ? null
+    : parsedInboxTask.areaId;
+  const effectiveInboxPriority = dismissedInboxFields.priority
+    ? 'none'
+    : parsedInboxTask.priority;
+  const effectiveInboxRecurrence = dismissedInboxFields.recurrence
+    ? null
+    : parsedInboxTask.recurrence;
+  const hasParsedInboxMetadata = Boolean(
+    effectiveInboxDate ||
+      effectiveInboxTime ||
+      effectiveInboxAreaId ||
+      effectiveInboxPriority !== 'none' ||
+      effectiveInboxRecurrence
+  );
+
   const handleInboxSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inboxDraft.trim();
     if (!trimmed || isSubmitting) return;
     setIsSubmitting(true);
     try {
-      await onAddTaskToInbox(trimmed);
+      if (onCreateSmartTask && hasParsedInboxMetadata) {
+        const finalTitle = parsedInboxTask.cleanTitle.trim() || trimmed;
+        await onCreateSmartTask({
+          title: finalTitle,
+          areaId: effectiveInboxAreaId,
+          dueDate: effectiveInboxDate,
+          dueTime: effectiveInboxTime,
+          priority: effectiveInboxPriority,
+          recurrence: effectiveInboxRecurrence,
+        });
+      } else {
+        await onAddTaskToInbox(trimmed);
+      }
       setInboxDraft('');
+      setDismissedInboxFields({});
     } finally {
       setIsSubmitting(false);
     }
@@ -1013,27 +1089,44 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
             </button>
           </div>
 
-          {onBatchUpdateTasks && (
-            <button
-              type="button"
-              onClick={() => {
-                if (selectionMode) {
-                  handleExitSelectionMode();
-                } else {
-                  setSelectionMode(true);
-                }
-              }}
-              disabled={!selectionMode && selectableTaskIds.length === 0}
-              className={`min-h-[44px] sm:min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 ${
-                selectionMode
-                  ? 'bg-sky-600 text-white hover:bg-sky-700'
-                  : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              <CheckSquare className="w-4 h-4 shrink-0" />
-              <span>{selectionMode ? 'Done selecting' : 'Select'}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {onOpenEveningShutdown && (
+              <button
+                type="button"
+                onClick={onOpenEveningShutdown}
+                className={`min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors border ${
+                  todayCheckin
+                    ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-950/50'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Moon className="w-4 h-4 shrink-0" />
+                <span>{todayCheckin ? 'Shutdown done' : 'Shutdown'}</span>
+              </button>
+            )}
+
+            {onBatchUpdateTasks && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectionMode) {
+                    handleExitSelectionMode();
+                  } else {
+                    setSelectionMode(true);
+                  }
+                }}
+                disabled={!selectionMode && selectableTaskIds.length === 0}
+                className={`min-h-[44px] sm:min-h-[44px] px-3.5 py-1.5 rounded-xl text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-40 ${
+                  selectionMode
+                    ? 'bg-sky-600 text-white hover:bg-sky-700'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <CheckSquare className="w-4 h-4 shrink-0" />
+                <span>{selectionMode ? 'Done selecting' : 'Select'}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1041,9 +1134,54 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
       <PomodoroTimerWidget
         todayStr={todayStr}
         focusCandidateTasks={focusCandidateTasks}
+        todayCloudSessions={todayFocusSessions}
+        onCompleteFocusSession={onCompleteFocusSession}
         onToggleTaskStatus={onToggleStatus}
         onSelectTask={onSelectTask}
       />
+
+      {/* Calm Evening Shutdown prompt after 4 PM when not yet completed today */}
+      {onOpenEveningShutdown &&
+        !todayCheckin &&
+        !eveningBannerDismissed &&
+        new Date().getHours() >= 16 && (
+          <section
+            aria-label="Evening shutdown ritual prompt"
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-indigo-200/90 dark:border-indigo-900/60 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <Moon className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Ready for your 2-minute evening shutdown?
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Sweep unfinished tasks, pick tomorrow’s Top 3, and note a quick win before signing off.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={onOpenEveningShutdown}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <span>Start Shutdown</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEveningBannerDismissed(true)}
+                aria-label="Dismiss evening shutdown prompt"
+                className="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        )}
 
       {/* Weekly Review Ready Card (shown on review day until completed) */}
       {showWeeklyReviewReadyCard && (
@@ -2261,6 +2399,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                 onSelectTask={onSelectTask}
                 onQuickAssign={onQuickAssign}
                 onToggleStar={onToggleStar}
+                onBlockTimeOnCalendar={onBlockTimeOnCalendar}
               />
             ))}
           </div>
@@ -2359,6 +2498,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                         onSelectTask={onSelectTask}
                         onQuickAssign={onQuickAssign}
                         onToggleStar={onToggleStar}
+                        onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                       />
                     ))}
                   </div>
@@ -2495,6 +2635,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                               onSelectTask={onSelectTask}
                               onQuickAssign={onQuickAssign}
                               onToggleStar={onToggleStar}
+                              onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                             />
                           )
                         )}
@@ -2533,6 +2674,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                             onSelectTask={onSelectTask}
                             onQuickAssign={onQuickAssign}
                             onToggleStar={onToggleStar}
+                            onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                           />
                         ))}
                       </div>
@@ -2606,6 +2748,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           onSelectTask={onSelectTask}
                           onQuickAssign={onQuickAssign}
                           onToggleStar={onToggleStar}
+                          onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                         />
                       ))}
                     </div>
@@ -2647,6 +2790,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                           onSelectTask={onSelectTask}
                           onQuickAssign={onQuickAssign}
                           onToggleStar={onToggleStar}
+                          onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                         />
                       ))}
                     </div>
@@ -2711,6 +2855,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                     onSelectTask={onSelectTask}
                     onQuickAssign={onQuickAssign}
                     onToggleStar={onToggleStar}
+                    onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                   />
                 ))}
               </div>
@@ -2750,24 +2895,119 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
               <form
                 onSubmit={handleInboxSubmit}
-                className="p-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2"
+                className="p-3 border-b border-slate-100 dark:border-slate-800 space-y-2"
               >
-                <input
-                  type="text"
-                  value={inboxDraft}
-                  onChange={(e) => setInboxDraft(e.target.value)}
-                  placeholder="Capture a task to Inbox..."
-                  maxLength={300}
-                  className="flex-1 min-h-[48px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
-                <button
-                  type="submit"
-                  disabled={!inboxDraft.trim() || isSubmitting}
-                  className="min-h-[48px] sm:min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm sm:text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add
-                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={inboxDraft}
+                    onChange={(e) => {
+                      setInboxDraft(e.target.value);
+                      if (!e.target.value.trim()) {
+                        setDismissedInboxFields({});
+                      }
+                    }}
+                    placeholder="Add task (e.g. Call dentist tomorrow 2pm #Health !high)"
+                    maxLength={300}
+                    className="flex-1 min-h-[48px] sm:min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 text-base sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!inboxDraft.trim() || isSubmitting}
+                    className="min-h-[48px] sm:min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm sm:text-xs font-semibold hover:opacity-90 disabled:opacity-40 transition-opacity inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add
+                  </button>
+                </div>
+
+                {onCreateSmartTask && hasParsedInboxMetadata && (
+                  <div className="flex flex-wrap items-center gap-1.5 px-1">
+                    {effectiveInboxDate && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200/80 dark:border-sky-800/70 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                        <Calendar className="w-3 h-3" />
+                        <span>{formatShortDate(effectiveInboxDate)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedInboxFields((p) => ({ ...p, date: true }))
+                          }
+                          aria-label="Remove parsed date"
+                          className="ml-0.5 hover:text-sky-900 dark:hover:text-sky-100"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {effectiveInboxTime && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800/70 text-[11px] font-medium text-indigo-700 dark:text-indigo-300 tabular-nums">
+                        <Clock className="w-3 h-3" />
+                        <span>{formatHHMMShort(effectiveInboxTime)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedInboxFields((p) => ({ ...p, time: true }))
+                          }
+                          aria-label="Remove parsed time"
+                          className="ml-0.5 hover:text-indigo-900 dark:hover:text-indigo-100"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {effectiveInboxAreaId && areasMap.get(effectiveInboxAreaId) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                        <Tag className="w-3 h-3" />
+                        <span>{areasMap.get(effectiveInboxAreaId)!.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedInboxFields((p) => ({ ...p, area: true }))
+                          }
+                          aria-label="Remove parsed area"
+                          className="ml-0.5 hover:text-slate-900 dark:hover:text-white"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {effectiveInboxPriority !== 'none' && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200/80 dark:border-amber-800/70 text-[11px] font-medium text-amber-700 dark:text-amber-300 capitalize">
+                        <Flag className="w-3 h-3" />
+                        <span>{effectiveInboxPriority}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedInboxFields((p) => ({ ...p, priority: true }))
+                          }
+                          aria-label="Remove parsed priority"
+                          className="ml-0.5 hover:text-amber-900 dark:hover:text-amber-100"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {effectiveInboxRecurrence && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        <Repeat className="w-3 h-3" />
+                        <span>{describeRecurrence(effectiveInboxRecurrence)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDismissedInboxFields((p) => ({
+                              ...p,
+                              recurrence: true,
+                            }))
+                          }
+                          aria-label="Remove parsed recurrence"
+                          className="ml-0.5 hover:text-emerald-900 dark:hover:text-emerald-100"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
               </form>
 
               {inboxTasks.length === 0 ? (
@@ -2802,6 +3042,7 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
                       onSelectTask={onSelectTask}
                       onQuickAssign={onQuickAssign}
                       onToggleStar={onToggleStar}
+                      onBlockTimeOnCalendar={onBlockTimeOnCalendar}
                     />
                   ))}
                 </div>

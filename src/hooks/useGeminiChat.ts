@@ -12,8 +12,14 @@ import {
   ChatThread,
   GEMINI_CHAT_MODELS,
   GeminiChatModelId,
+  ProposedPlannerAction,
   streamAssistantChat,
 } from '../services/geminiClient';
+import {
+  deleteChatThreadFromCloud,
+  saveChatThreadToCloud,
+  subscribeToChatThreads,
+} from '../services/productivitySyncRepository';
 
 const THREADS_STORAGE_KEY = 'cadence_gemini_chat_threads_v1';
 const ACTIVE_THREAD_STORAGE_KEY = 'cadence_gemini_active_thread_v1';
@@ -25,7 +31,7 @@ export function createEmptyThread(
   const roleDef =
     ASSISTANT_ROLES.find((r) => r.id === roleId) || ASSISTANT_ROLES[0];
   return {
-    id: `thread-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `thread_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     title: 'New conversation',
     roleId: roleDef.id,
     model: roleDef.defaultModel,
@@ -78,18 +84,26 @@ export function buildPlannerContextSummary(
   const openTasks = tasks.filter((t) => t.status === 'open' && !t.parentId);
   const overdue = openTasks
     .filter((t) => t.dueDate && t.dueDate < todayStr)
-    .slice(0, 10);
+    .slice(0, 12);
   const dueToday = openTasks
     .filter((t) => t.dueDate === todayStr)
     .slice(0, 15);
-  const inbox = openTasks.filter((t) => !t.areaId && !t.dueDate).slice(0, 10);
+  const inbox = openTasks.filter((t) => !t.areaId && !t.dueDate).slice(0, 12);
+  const upcoming = openTasks
+    .filter((t) => t.dueDate && t.dueDate > todayStr)
+    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''))
+    .slice(0, 10);
   const todayEvents = events
     .filter((ev) => doesEventOccurOnLocalDate(ev, todayStr))
     .slice(0, 10);
 
   const lines: string[] = [
     `Today's date: ${todayStr}`,
-    `Life areas: ${activeAreas.map((a) => a.name).join(', ') || 'None'}`,
+    `Life areas:\n${
+      activeAreas.length > 0
+        ? activeAreas.map((a) => `- ${a.name} [areaId:${a.id}]`).join('\n')
+        : '- None'
+    }`,
     `Open tasks total: ${openTasks.length} (${overdue.length} overdue, ${dueToday.length} due today, ${inbox.length} in Inbox)`,
   ];
 
@@ -105,7 +119,7 @@ export function buildPlannerContextSummary(
       `Overdue tasks:\n${overdue
         .map(
           (t) =>
-            `- ${t.title} (due ${t.dueDate}${
+            `- ${t.title} [taskId:${t.id}] (due ${t.dueDate}${
               t.areaId && areaMap.get(t.areaId)
                 ? `, ${areaMap.get(t.areaId)}`
                 : ''
@@ -119,7 +133,7 @@ export function buildPlannerContextSummary(
       `Due today:\n${dueToday
         .map(
           (t) =>
-            `- ${t.title}${t.dueTime ? ` at ${t.dueTime}` : ''}${
+            `- ${t.title} [taskId:${t.id}]${t.dueTime ? ` at ${t.dueTime}` : ''}${
               t.areaId && areaMap.get(t.areaId)
                 ? ` (${areaMap.get(t.areaId)})`
                 : ''
@@ -130,13 +144,30 @@ export function buildPlannerContextSummary(
   }
   if (inbox.length > 0) {
     lines.push(
-      `Inbox items:\n${inbox.map((t) => `- ${t.title}`).join('\n')}`
+      `Inbox items (unassigned):\n${inbox
+        .map((t) => `- ${t.title} [taskId:${t.id}]`)
+        .join('\n')}`
+    );
+  }
+  if (upcoming.length > 0) {
+    lines.push(
+      `Upcoming tasks:\n${upcoming
+        .map(
+          (t) =>
+            `- ${t.title} [taskId:${t.id}] (due ${t.dueDate}${
+              t.areaId && areaMap.get(t.areaId)
+                ? `, ${areaMap.get(t.areaId)}`
+                : ''
+            })`
+        )
+        .join('\n')}`
     );
   }
   return lines.join('\n\n');
 }
 
 export function useGeminiChat(params: {
+  uid?: string | null;
   todayStr: string;
   areas: Area[];
   tasks: Task[];
@@ -155,6 +186,17 @@ export function useGeminiChat(params: {
   const [chatError, setChatError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const isStreamingRef = useRef(false);
+  const threadsRef = useRef<ChatThread[]>(threads);
+  const hasMigratedLocalRef = useRef(false);
+
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  useEffect(() => {
+    isStreamingRef.current = isStreaming;
+  }, [isStreaming]);
 
   const activeThread = useMemo(() => {
     return (
@@ -218,7 +260,49 @@ export function useGeminiChat(params: {
     []
   );
 
-  // Sync changes across drawer & full AssistantView instances
+  // Cloud Firestore real-time subscription for cross-device chat history sync
+  useEffect(() => {
+    const uid = params.uid;
+    if (!uid) {
+      hasMigratedLocalRef.current = false;
+      return;
+    }
+
+    const unsub = subscribeToChatThreads(uid, (cloudThreads) => {
+      // Never clobber an active mid-stream turn
+      if (isStreamingRef.current) return;
+
+      if (cloudThreads.length === 0) {
+        if (!hasMigratedLocalRef.current) {
+          hasMigratedLocalRef.current = true;
+          const nonEmptyLocal = threadsRef.current
+            .filter((t) => t.messages.length > 0)
+            .slice(0, 5);
+          for (const localThread of nonEmptyLocal) {
+            void saveChatThreadToCloud(uid, localThread);
+          }
+        }
+        return;
+      }
+
+      hasMigratedLocalRef.current = true;
+
+      setThreads((prev) => {
+        const cloudIds = new Set(cloudThreads.map((t) => t.id));
+        // Keep a single local empty draft thread if the user just clicked "New"
+        const localDrafts = prev.filter(
+          (t) => t.messages.length === 0 && !cloudIds.has(t.id)
+        );
+        const merged = [...localDrafts.slice(0, 1), ...cloudThreads].slice(0, 25);
+        persistAndBroadcast(merged);
+        return merged;
+      });
+    });
+
+    return () => unsub();
+  }, [params.uid, persistAndBroadcast]);
+
+  // Sync local changes across drawer & full AssistantView instances
   useEffect(() => {
     const handleSync = (event: Event) => {
       const customEvent = event as CustomEvent<{ sourceId?: string }>;
@@ -231,51 +315,76 @@ export function useGeminiChat(params: {
     return () => window.removeEventListener(SYNC_EVENT_NAME, handleSync);
   }, []);
 
-  const setActiveThreadId = useCallback(
-    (id: string) => {
-      setActiveThreadIdState(id);
-      setChatError(null);
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, id);
-          broadcastChatSync(instanceIdRef.current);
-        } catch {
-          // Ignore
-        }
-      }
+  const syncThreadToCloudIfSignedIn = useCallback(
+    (thread: ChatThread | undefined) => {
+      if (!params.uid || !thread) return;
+      // Only persist threads that have at least one message (keeps Firestore clean)
+      if (thread.messages.length === 0) return;
+      void saveChatThreadToCloud(params.uid, thread);
     },
-    []
+    [params.uid]
   );
 
+  const setActiveThreadId = useCallback((id: string) => {
+    setActiveThreadIdState(id);
+    setChatError(null);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, id);
+        broadcastChatSync(instanceIdRef.current);
+      } catch {
+        // Ignore
+      }
+    }
+  }, []);
+
   const mutateThreads = useCallback(
-    (updater: (prev: ChatThread[]) => ChatThread[], nextActiveId?: string) => {
+    (
+      updater: (prev: ChatThread[]) => ChatThread[],
+      options?: { nextActiveId?: string; syncThreadId?: string }
+    ) => {
+      let threadToSync: ChatThread | undefined;
       setThreads((prev) => {
         const next = updater(prev);
-        persistAndBroadcast(next, nextActiveId);
+        persistAndBroadcast(next, options?.nextActiveId);
+        if (options?.syncThreadId) {
+          threadToSync = next.find((t) => t.id === options.syncThreadId);
+        }
         return next;
       });
-      if (nextActiveId) {
-        setActiveThreadIdState(nextActiveId);
+      if (options?.nextActiveId) {
+        setActiveThreadIdState(options.nextActiveId);
+      }
+      if (options?.syncThreadId) {
+        // Defer microtask so threadToSync is captured reliably
+        queueMicrotask(() => {
+          const target =
+            threadToSync ||
+            threadsRef.current.find((t) => t.id === options.syncThreadId);
+          syncThreadToCloudIfSignedIn(target);
+        });
       }
     },
-    [persistAndBroadcast]
+    [persistAndBroadcast, syncThreadToCloudIfSignedIn]
   );
 
   const selectRole = useCallback(
     (roleId: AssistantRoleId) => {
       const roleDef =
         ASSISTANT_ROLES.find((r) => r.id === roleId) || ASSISTANT_ROLES[0];
-      mutateThreads((prev) =>
-        prev.map((t) =>
-          t.id === activeThread.id
-            ? {
-                ...t,
-                roleId: roleDef.id,
-                model: roleDef.defaultModel,
-                customSystemInstruction: undefined,
-              }
-            : t
-        )
+      mutateThreads(
+        (prev) =>
+          prev.map((t) =>
+            t.id === activeThread.id
+              ? {
+                  ...t,
+                  roleId: roleDef.id,
+                  model: roleDef.defaultModel,
+                  customSystemInstruction: undefined,
+                }
+              : t
+          ),
+        { syncThreadId: activeThread.id }
       );
     },
     [activeThread.id, mutateThreads]
@@ -283,8 +392,10 @@ export function useGeminiChat(params: {
 
   const selectModel = useCallback(
     (model: GeminiChatModelId) => {
-      mutateThreads((prev) =>
-        prev.map((t) => (t.id === activeThread.id ? { ...t, model } : t))
+      mutateThreads(
+        (prev) =>
+          prev.map((t) => (t.id === activeThread.id ? { ...t, model } : t)),
+        { syncThreadId: activeThread.id }
       );
     },
     [activeThread.id, mutateThreads]
@@ -295,28 +406,34 @@ export function useGeminiChat(params: {
       const trimmed = instruction.trim();
       const matchesDefault =
         trimmed === activeRoleObj.defaultSystemInstruction.trim();
-      mutateThreads((prev) =>
-        prev.map((t) =>
-          t.id === activeThread.id
-            ? {
-                ...t,
-                customSystemInstruction:
-                  !trimmed || matchesDefault ? undefined : instruction.slice(0, 2500),
-              }
-            : t
-        )
+      mutateThreads(
+        (prev) =>
+          prev.map((t) =>
+            t.id === activeThread.id
+              ? {
+                  ...t,
+                  customSystemInstruction:
+                    !trimmed || matchesDefault
+                      ? undefined
+                      : instruction.slice(0, 2500),
+                }
+              : t
+          ),
+        { syncThreadId: activeThread.id }
       );
     },
     [activeRoleObj.defaultSystemInstruction, activeThread.id, mutateThreads]
   );
 
   const resetSystemInstruction = useCallback(() => {
-    mutateThreads((prev) =>
-      prev.map((t) =>
-        t.id === activeThread.id
-          ? { ...t, customSystemInstruction: undefined }
-          : t
-      )
+    mutateThreads(
+      (prev) =>
+        prev.map((t) =>
+          t.id === activeThread.id
+            ? { ...t, customSystemInstruction: undefined }
+            : t
+        ),
+      { syncThreadId: activeThread.id }
     );
   }, [activeThread.id, mutateThreads]);
 
@@ -332,7 +449,9 @@ export function useGeminiChat(params: {
         setIsStreaming(false);
       }
       const fresh = createEmptyThread(overrideRoleId ?? activeThread.roleId);
-      mutateThreads((prev) => [fresh, ...prev].slice(0, 20), fresh.id);
+      mutateThreads((prev) => [fresh, ...prev].slice(0, 20), {
+        nextActiveId: fresh.id,
+      });
       setChatError(null);
       return fresh;
     },
@@ -341,6 +460,9 @@ export function useGeminiChat(params: {
 
   const deleteThread = useCallback(
     (id: string) => {
+      if (params.uid) {
+        void deleteChatThreadFromCloud(id);
+      }
       setThreads((prev) => {
         const remaining = prev.filter((t) => t.id !== id);
         if (remaining.length === 0) {
@@ -358,7 +480,40 @@ export function useGeminiChat(params: {
         return remaining;
       });
     },
-    [activeThreadId, persistAndBroadcast]
+    [activeThreadId, params.uid, persistAndBroadcast]
+  );
+
+  const updateProposedActionStatus = useCallback(
+    (
+      messageId: string,
+      actionId: string,
+      status: 'applied' | 'dismissed'
+    ) => {
+      const targetThreadId = activeThread.id;
+      mutateThreads(
+        (prev) =>
+          prev.map((t) =>
+            t.id === targetThreadId
+              ? {
+                  ...t,
+                  updatedAt: Date.now(),
+                  messages: t.messages.map((m) =>
+                    m.id === messageId && m.proposedActions
+                      ? {
+                          ...m,
+                          proposedActions: m.proposedActions.map((act) =>
+                            act.id === actionId ? { ...act, status } : act
+                          ),
+                        }
+                      : m
+                  ),
+                }
+              : t
+          ),
+        { syncThreadId: targetThreadId }
+      );
+    },
+    [activeThread.id, mutateThreads]
   );
 
   const sendMessage = useCallback(
@@ -414,10 +569,14 @@ export function useGeminiChat(params: {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      isStreamingRef.current = true;
       setIsStreaming(true);
 
+      let finalModelText = '';
+      let finalActions: ProposedPlannerAction[] = [];
+
       try {
-        await streamAssistantChat({
+        const result = await streamAssistantChat({
           model: chosenModel,
           roleId: chosenRole,
           history: priorHistory,
@@ -426,6 +585,7 @@ export function useGeminiChat(params: {
           customSystemInstruction: chosenCustomInstruction,
           signal: controller.signal,
           onChunk: (chunkText) => {
+            finalModelText += chunkText;
             mutateThreads((prev) =>
               prev.map((t) =>
                 t.id === targetThreadId
@@ -442,7 +602,34 @@ export function useGeminiChat(params: {
               )
             );
           },
+          onProposedActions: (actions) => {
+            finalActions = [...finalActions, ...actions];
+            mutateThreads((prev) =>
+              prev.map((t) =>
+                t.id === targetThreadId
+                  ? {
+                      ...t,
+                      updatedAt: Date.now(),
+                      messages: t.messages.map((m) =>
+                        m.id === modelMsgId
+                          ? {
+                              ...m,
+                              proposedActions: [
+                                ...(m.proposedActions || []),
+                                ...actions,
+                              ],
+                            }
+                          : m
+                      ),
+                    }
+                  : t
+              )
+            );
+          },
         });
+        if (!finalModelText && result.text) {
+          finalModelText = result.text;
+        }
       } catch (err) {
         if ((err as Error)?.name === 'AbortError') {
           // Keep partial text if user stopped stream
@@ -458,7 +645,12 @@ export function useGeminiChat(params: {
                 ? {
                     ...t,
                     messages: t.messages.filter(
-                      (m) => !(m.id === modelMsgId && !m.text.trim())
+                      (m) =>
+                        !(
+                          m.id === modelMsgId &&
+                          !m.text.trim() &&
+                          (!m.proposedActions || m.proposedActions.length === 0)
+                        )
                     ),
                   }
                 : t
@@ -467,13 +659,27 @@ export function useGeminiChat(params: {
         }
       } finally {
         abortRef.current = null;
+        isStreamingRef.current = false;
         setIsStreaming(false);
+
+        // Single quota-safe Firestore sync once the entire turn has finished
+        if (params.uid) {
+          queueMicrotask(() => {
+            const latestThread = threadsRef.current.find(
+              (t) => t.id === targetThreadId
+            );
+            if (latestThread && latestThread.messages.length > 0) {
+              void saveChatThreadToCloud(params.uid!, latestThread);
+            }
+          });
+        }
       }
     },
     [
       activeThread,
       isStreaming,
       mutateThreads,
+      params.uid,
       plannerContextSummary,
     ]
   );
@@ -490,6 +696,7 @@ export function useGeminiChat(params: {
     includePlannerContext,
     setIncludePlannerContext,
     isStreaming,
+    isCloudSynced: Boolean(params.uid),
     chatError,
     setChatError,
     setActiveThreadId,
@@ -499,6 +706,7 @@ export function useGeminiChat(params: {
     resetSystemInstruction,
     createNewThread,
     deleteThread,
+    updateProposedActionStatus,
     sendMessage,
     stopStreaming,
   };

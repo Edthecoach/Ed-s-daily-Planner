@@ -104,6 +104,9 @@ async function startServer() {
         onChunk: (chunkText) => {
           writeEvent({ text: chunkText });
         },
+        onProposedActions: (proposedActions) => {
+          writeEvent({ proposedActions });
+        },
       });
       writeEvent({ done: true });
     } catch (error) {
