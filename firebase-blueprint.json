@@ -1693,6 +1693,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "date", "wins", "gratitude", "tomorrowTop3TaskIds", "sweptCount", "completedTodayCount", "focusedMinutesToday", "createdAt", "updatedAt"]
+    },
+    "Authorization": {
+      "title": "Authorization",
+      "description": "Tracked authorization with start date, expiration date, optional reference number, and notes owned by the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "authNumber": { "type": "string", "maxLength": 80 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "expirationDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["active", "renewed"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "authNumber", "startDate", "expirationDate", "status", "notes", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1893,6 +1911,10 @@
     "/dailyCheckins/{checkinId}": {
       "schema": { "$ref": "#/entities/DailyCheckin" },
       "description": "Evening Shutdown Ritual check-in entries strictly scoped to the owning user."
+    },
+    "/authorizations/{authId}": {
+      "schema": { "$ref": "#/entities/Authorization" },
+      "description": "Upcoming authorizations tracking start date and expiration date strictly scoped to the owning user."
     }
   }
 }

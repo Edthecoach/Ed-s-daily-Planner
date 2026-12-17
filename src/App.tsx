@@ -87,6 +87,15 @@ import {
   subscribeToDailyCheckins,
   subscribeToFocusSessions,
 } from './services/productivitySyncRepository';
+import {
+  AuthorizationRecord,
+  CreateAuthorizationInput,
+  UpdateAuthorizationInput,
+  createAuthorization,
+  deleteAuthorization,
+  subscribeToAuthorizations,
+  updateAuthorization,
+} from './services/authorizationRepository';
 import { ProposedPlannerAction } from './services/geminiClient';
 import {
   cancelPendingRemindersForTaskIds,
@@ -566,6 +575,9 @@ function PlannerShell() {
   const [timeBlockTask, setTimeBlockTask] = useState<Task | null>(null);
   const [focusSessions, setFocusSessions] = useState<FocusSessionRecord[]>([]);
   const [dailyCheckins, setDailyCheckins] = useState<DailyCheckinRecord[]>([]);
+  const [authorizations, setAuthorizations] = useState<AuthorizationRecord[]>(
+    []
+  );
 
   const todayStr = getTodayDateString();
   const todayFocusSessions = useMemo(
@@ -716,6 +728,7 @@ function PlannerShell() {
       setHasLoadedCalendarEvents(false);
       setFocusSessions([]);
       setDailyCheckins([]);
+      setAuthorizations([]);
       setEveningShutdownOpen(false);
       setTimeBlockTask(null);
       hasTriggeredInitialSyncRef.current = false;
@@ -931,6 +944,10 @@ function PlannerShell() {
       if (!cancelled) setDailyCheckins(nextCheckins);
     });
 
+    const unsubAuthorizations = subscribeToAuthorizations(uid, (nextAuths) => {
+      if (!cancelled) setAuthorizations(nextAuths);
+    });
+
     return () => {
       cancelled = true;
       unsubSettings();
@@ -968,6 +985,7 @@ function PlannerShell() {
       unsubTrash();
       unsubFocusSessions();
       unsubDailyCheckins();
+      unsubAuthorizations();
     };
   }, [authReady, uid]);
 
@@ -3190,6 +3208,33 @@ function PlannerShell() {
     showToast('Evening shutdown saved');
   };
 
+  const handleCreateAuthorization = async (input: CreateAuthorizationInput) => {
+    await createAuthorization(user.uid, input);
+    showToast(`Added authorization "${input.title.trim()}"`);
+  };
+
+  const handleUpdateAuthorization = async (
+    authId: string,
+    input: UpdateAuthorizationInput
+  ) => {
+    await updateAuthorization(authId, input);
+    showToast(
+      input.status === 'renewed'
+        ? `Marked "${input.title.trim()}" as renewed`
+        : `Updated authorization "${input.title.trim()}"`
+    );
+  };
+
+  const handleDeleteAuthorization = async (authId: string) => {
+    const existing = authorizations.find((a) => a.id === authId);
+    await deleteAuthorization(authId);
+    showToast(
+      existing
+        ? `Removed authorization "${existing.title}"`
+        : 'Removed authorization'
+    );
+  };
+
   const handleExecuteProposedAction = async (
     action: ProposedPlannerAction
   ): Promise<void> => {
@@ -4262,6 +4307,10 @@ function PlannerShell() {
               onOpenEveningShutdown={() => setEveningShutdownOpen(true)}
               onCreateSmartTask={handleCreateSmartTask}
               onBlockTimeOnCalendar={(task) => setTimeBlockTask(task)}
+              authorizations={authorizations}
+              onCreateAuthorization={handleCreateAuthorization}
+              onUpdateAuthorization={handleUpdateAuthorization}
+              onDeleteAuthorization={handleDeleteAuthorization}
             />
             </ErrorBoundary>
           )}
@@ -4294,6 +4343,10 @@ function PlannerShell() {
               onToggleStar={handleToggleStar}
               onMakeTaskFromEvent={handleMakeTaskFromEvent}
               onBlockTimeOnCalendar={(task) => setTimeBlockTask(task)}
+              authorizations={authorizations}
+              onCreateAuthorization={handleCreateAuthorization}
+              onUpdateAuthorization={handleUpdateAuthorization}
+              onDeleteAuthorization={handleDeleteAuthorization}
             />
             </Suspense>
             </ErrorBoundary>

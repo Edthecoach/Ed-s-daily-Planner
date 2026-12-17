@@ -129,6 +129,12 @@ import { TaskRowItem } from './TaskRowItem';
 import { CalendarEventRow } from './CalendarEventRow';
 import { PomodoroTimerWidget } from './PomodoroTimerWidget';
 import { BatchActionToolbar } from './BatchActionToolbar';
+import {
+  AuthorizationRecord,
+  CreateAuthorizationInput,
+  UpdateAuthorizationInput,
+} from '../services/authorizationRepository';
+import { UpcomingAuthorizationsSection } from './UpcomingAuthorizationsSection';
 
 interface TodayInboxViewProps {
   tasks: Task[];
@@ -208,6 +214,13 @@ interface TodayInboxViewProps {
   onOpenEveningShutdown?: () => void;
   onCreateSmartTask?: (input: CreateTaskInput) => Promise<void>;
   onBlockTimeOnCalendar?: (task: Task) => void;
+  authorizations?: AuthorizationRecord[];
+  onCreateAuthorization?: (input: CreateAuthorizationInput) => Promise<void>;
+  onUpdateAuthorization?: (
+    authId: string,
+    input: UpdateAuthorizationInput
+  ) => Promise<void>;
+  onDeleteAuthorization?: (authId: string) => Promise<void>;
 }
 
 type TodayGroupingMode = 'area' | 'timeOfDay' | 'timeline';
@@ -312,6 +325,10 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
   onOpenEveningShutdown,
   onCreateSmartTask,
   onBlockTimeOnCalendar,
+  authorizations = [],
+  onCreateAuthorization,
+  onUpdateAuthorization,
+  onDeleteAuthorization,
 }) => {
   const [inboxDraft, setInboxDraft] = useState('');
   const [dismissedInboxFields, setDismissedInboxFields] = useState<{
@@ -2405,6 +2422,19 @@ export const TodayInboxView: React.FC<TodayInboxViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Upcoming Authorizations (Start Date & Expiration Date, Red when Overdue) */}
+      {onCreateAuthorization &&
+        onUpdateAuthorization &&
+        onDeleteAuthorization && (
+          <UpcomingAuthorizationsSection
+            authorizations={authorizations}
+            todayStr={todayStr}
+            onCreateAuthorization={onCreateAuthorization}
+            onUpdateAuthorization={onUpdateAuthorization}
+            onDeleteAuthorization={onDeleteAuthorization}
+          />
+        )}
 
       {/* Desktop 2-column layout: Today sections on left, Inbox on right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">

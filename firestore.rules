@@ -2339,5 +2339,55 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() && isValidId(checkinId) && existing().ownerId == request.auth.uid;
     }
+
+    // 35. Upcoming Authorizations Collection (strictly owner-only)
+    function isValidAuthorization(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'authNumber', 'startDate',
+          'expirationDate', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'authNumber', 'startDate',
+          'expirationDate', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.authNumber is string && data.authNumber.size() <= 80
+        && isValidDateYMD(data.startDate)
+        && isValidDateYMD(data.expirationDate)
+        && data.status is string && data.status.size() <= 16
+        && data.status in ['active', 'renewed']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /authorizations/{authId} {
+      allow get: if isSignedIn() && isValidId(authId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(authId)
+        && isValidAuthorization(incoming())
+        && incoming().id == authId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidAuthorization(incoming())
+        && isValidId(authId)
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'authNumber', 'startDate', 'expirationDate', 'status', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(authId) && existing().ownerId == request.auth.uid;
+    }
   }
 }

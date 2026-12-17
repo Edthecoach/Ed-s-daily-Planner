@@ -24,6 +24,12 @@ import { detectUnknownCoachingCalendarEvent } from '../coaching/coachingUtils';
 import { CalendarEventRow } from './CalendarEventRow';
 import { TaskRowItem } from './TaskRowItem';
 import { BatchActionToolbar } from './BatchActionToolbar';
+import {
+  AuthorizationRecord,
+  CreateAuthorizationInput,
+  UpdateAuthorizationInput,
+} from '../services/authorizationRepository';
+import { UpcomingAuthorizationsSection } from './UpcomingAuthorizationsSection';
 
 interface UpcomingViewProps {
   tasks: Task[];
@@ -54,6 +60,13 @@ interface UpcomingViewProps {
   onToggleStar: (task: Task) => void;
   onMakeTaskFromEvent: (event: CalendarEvent) => Promise<void>;
   onBlockTimeOnCalendar?: (task: Task) => void;
+  authorizations?: AuthorizationRecord[];
+  onCreateAuthorization?: (input: CreateAuthorizationInput) => Promise<void>;
+  onUpdateAuthorization?: (
+    authId: string,
+    input: UpdateAuthorizationInput
+  ) => Promise<void>;
+  onDeleteAuthorization?: (authId: string) => Promise<void>;
 }
 
 export const UpcomingView: React.FC<UpcomingViewProps> = ({
@@ -79,6 +92,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onToggleStar,
   onMakeTaskFromEvent,
   onBlockTimeOnCalendar,
+  authorizations = [],
+  onCreateAuthorization,
+  onUpdateAuthorization,
+  onDeleteAuthorization,
 }) => {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(
@@ -329,6 +346,18 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           <span>{calendarSyncError}</span>
         </div>
       )}
+
+      {onCreateAuthorization &&
+        onUpdateAuthorization &&
+        onDeleteAuthorization && (
+          <UpcomingAuthorizationsSection
+            authorizations={authorizations}
+            todayStr={todayStr}
+            onCreateAuthorization={onCreateAuthorization}
+            onUpdateAuthorization={onUpdateAuthorization}
+            onDeleteAuthorization={onDeleteAuthorization}
+          />
+        )}
 
       {totalItemsNext7Days === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
