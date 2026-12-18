@@ -6,6 +6,7 @@ import {
   FileCheck2,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,7 +28,7 @@ interface UpcomingAuthorizationsSectionProps {
   onDeleteAuthorization: (authId: string) => Promise<void>;
 }
 
-type AuthFilterMode = 'active' | 'renewed' | 'all';
+type AuthFilterMode = 'all' | 'active' | 'expired' | 'renewed';
 
 function parseLocalDateNoon(ymd: string): Date {
   const [y, m, d] = ymd.split('-').map(Number);
@@ -59,7 +60,8 @@ export const UpcomingAuthorizationsSection: React.FC<
   onUpdateAuthorization,
   onDeleteAuthorization,
 }) => {
-  const [filter, setFilter] = useState<AuthFilterMode>('active');
+  const [filter, setFilter] = useState<AuthFilterMode>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -73,28 +75,50 @@ export const UpcomingAuthorizationsSection: React.FC<
   const [formError, setFormError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const activeAuthorizations = useMemo(
-    () => authorizations.filter((a) => a.status === 'active'),
-    [authorizations]
-  );
+  const isExpiredRecord = (a: AuthorizationRecord): boolean =>
+    a.status === 'active' && Boolean(a.expirationDate) && a.expirationDate < todayStr;
 
-  const overdueCount = useMemo(
-    () =>
-      activeAuthorizations.filter(
-        (a) => a.expirationDate && a.expirationDate < todayStr
-      ).length,
-    [activeAuthorizations, todayStr]
-  );
+  const isCurrentActiveRecord = (a: AuthorizationRecord): boolean =>
+    a.status === 'active' && (!a.expirationDate || a.expirationDate >= todayStr);
+
+  const statusCounts = useMemo(() => {
+    let active = 0;
+    let expired = 0;
+    let renewed = 0;
+    for (const a of authorizations) {
+      if (a.status === 'renewed') {
+        renewed++;
+      } else if (a.expirationDate && a.expirationDate < todayStr) {
+        expired++;
+      } else {
+        active++;
+      }
+    }
+    return {
+      all: authorizations.length,
+      active,
+      expired,
+      renewed,
+    };
+  }, [authorizations, todayStr]);
+
+  const openAuthCount = statusCounts.active + statusCounts.expired;
+  const overdueCount = statusCounts.expired;
+  const trimmedSearch = searchQuery.trim().toLowerCase();
 
   const visibleAuthorizations = useMemo(() => {
-    if (filter === 'active') {
-      return authorizations.filter((a) => a.status === 'active');
-    }
-    if (filter === 'renewed') {
-      return authorizations.filter((a) => a.status === 'renewed');
-    }
-    return authorizations;
-  }, [authorizations, filter]);
+    return authorizations.filter((a) => {
+      if (filter === 'active' && !isCurrentActiveRecord(a)) return false;
+      if (filter === 'expired' && !isExpiredRecord(a)) return false;
+      if (filter === 'renewed' && a.status !== 'renewed') return false;
+
+      if (trimmedSearch) {
+        const haystack = `${a.title} ${a.authNumber} ${a.notes}`.toLowerCase();
+        if (!haystack.includes(trimmedSearch)) return false;
+      }
+      return true;
+    });
+  }, [authorizations, filter, trimmedSearch, todayStr]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -211,7 +235,7 @@ export const UpcomingAuthorizationsSection: React.FC<
             Upcoming Authorizations
           </h2>
           <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-            ({activeAuthorizations.length})
+            ({openAuthCount})
           </span>
           {overdueCount > 0 && (
             <span className="text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums shrink-0">
@@ -221,29 +245,6 @@ export const UpcomingAuthorizationsSection: React.FC<
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {authorizations.length > 0 && (
-            <div
-              role="group"
-              aria-label="Filter authorizations"
-              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800"
-            >
-              {(['active', 'renewed', 'all'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setFilter(mode)}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
-                    filter === mode
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {mode}
-                </button>
-              ))}
-            </div>
-          )}
-
           <button
             type="button"
             onClick={() => (formOpen ? resetForm() : openNewForm())}
@@ -266,6 +267,78 @@ export const UpcomingAuthorizationsSection: React.FC<
 
       {/* Main Single-Elevation Container */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+        {/* Filter Tabs + Search Bar Toolbar */}
+        <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Filter authorizations by status"
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 overflow-x-auto max-w-full"
+          >
+            {(
+              [
+                { id: 'all', label: 'All', count: statusCounts.all },
+                { id: 'active', label: 'Active', count: statusCounts.active },
+                { id: 'expired', label: 'Expired', count: statusCounts.expired },
+                { id: 'renewed', label: 'Renewed', count: statusCounts.renewed },
+              ] as const
+            ).map((tab) => {
+              const isSelected = filter === tab.id;
+              const isExpiredAlert = tab.id === 'expired' && tab.count > 0;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setFilter(tab.id)}
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`tabular-nums ${
+                      isExpiredAlert
+                        ? 'text-red-600 dark:text-red-400 font-semibold'
+                        : isSelected
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-64 shrink-0">
+            <Search
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search authorizations..."
+              aria-label="Search authorizations by title or reference"
+              className="w-full min-h-[38px] pl-8.5 pr-8 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/30 focus:border-sky-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear authorization search"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
         {/* Inline Create / Edit Form */}
         {formOpen && (
           <form
@@ -424,12 +497,16 @@ export const UpcomingAuthorizationsSection: React.FC<
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {authorizations.length === 0
                 ? 'No upcoming authorizations yet'
+                : trimmedSearch
+                ? `No authorizations match “${searchQuery.trim()}”`
                 : `No ${filter} authorizations`}
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              Track authorization start dates alongside expiration dates. Any past-due expiration date automatically turns red based on today’s calendar date.
+              {authorizations.length === 0
+                ? 'Track authorization start dates alongside expiration dates. Any past-due expiration date automatically turns red based on today’s calendar date.'
+                : 'Try switching status tabs or clearing your search query to view other authorizations.'}
             </p>
-            {!formOpen && authorizations.length === 0 && (
+            {!formOpen && authorizations.length === 0 ? (
               <button
                 type="button"
                 onClick={openNewForm}
@@ -438,7 +515,18 @@ export const UpcomingAuthorizationsSection: React.FC<
                 <Plus className="w-3.5 h-3.5" />
                 Add First Authorization
               </button>
-            )}
+            ) : (filter !== 'all' || trimmedSearch) && authorizations.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter('all');
+                  setSearchQuery('');
+                }}
+                className="mt-4 min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                Reset filters
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
